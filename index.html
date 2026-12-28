@@ -74,7 +74,7 @@
 </head>
 <body>
 <header>
-  <h1>🚴 RideLog</h1><span class="ver">v1.2（intervals体重連携）</span>
+  <h1>🚴 RideLog</h1><span class="ver">v1.3（CTL図の軸まわり）</span>
 </header>
 <nav id="tabbar">
   <button data-nav="home" class="on">🏠 ホーム</button>
@@ -181,7 +181,7 @@
       <span class="chip" data-p="0">全期間</span>
     </div>
     <canvas id="aChart" height="180" style="margin-top:6px"></canvas>
-    <div class="meta">CTL（Fitness）＝緑／ATL（Fatigue）＝赤／TSB（Form）＝灰／体重＝青（体重は専用の目盛りで表示）。横の薄い線は25刻みです。TSBは前日終了時点のCTL−ATLです。今日のCTL／ATLには今日の実績を含みます。</div>
+    <div class="meta">CTL（Fitness）＝緑／ATL（Fatigue）＝赤／TSB（Form）＝灰／体重＝青。左の数字がCTL等の目盛り（横線の間隔は範囲に合わせて自動調整、最低5）、右の青い数字が体重（kg）の目盛りです。TSBは前日終了時点のCTL−ATLです。今日のCTL／ATLには今日の実績を含みます。</div>
     <h2 style="margin-top:14px">週次サマリ（直近8週）</h2>
     <div id="aWeekly"></div>
     <h2 style="margin-top:14px">パワーベスト（全期間）</h2>
@@ -1000,22 +1000,56 @@ function drawLineChart(canvas, seriesList, days, opts) {
   for (const s of sliced) { if (s.own) continue; for (const v of s.values) { if (v == null) continue; if (v > max) max = v; if (v < min) min = v; } }
   max = max * 1.1 || 1; min = min * 1.1;
   const Y = v => h - (v - min) / (max - min) * h;
-  if (opts.gridStep) {
-    ctx.font = "10px sans-serif";
-    for (let gv = Math.ceil(min / opts.gridStep) * opts.gridStep; gv <= max; gv += opts.gridStep) {
-      ctx.strokeStyle = "#e3e3e3"; ctx.beginPath(); ctx.moveTo(0, Y(gv)); ctx.lineTo(w, Y(gv)); ctx.stroke();
-      ctx.fillStyle = "#999"; ctx.fillText(String(gv), 2, Y(gv) - 2);
+  // 副軸（ownScale）の目盛り範囲を先に決める
+  const ownScales = sliced.map(s => {
+    if (!s.own) return null;
+    const vs = s.values.filter(v => v != null);
+    if (!vs.length) return null;
+    let lo = Math.min.apply(null, vs), hi = Math.max.apply(null, vs);
+    if (hi - lo < 1) { hi += 0.5; lo -= 0.5; }
+    const pad = (hi - lo) * 0.15; hi += pad; lo -= pad;
+    return { lo: lo, hi: hi };
+  });
+  // 横線：間隔は最低5、表示範囲内に4〜10本程度入るよう自動調整
+  let step = 0;
+  {
+    const cands = [5, 10, 20, 25, 50, 100, 200, 250, 500, 1000];
+    const count = st => Math.floor(max / st) - Math.ceil(min / st) + 1;
+    step = cands[cands.length - 1];
+    for (const st of cands) { if (count(st) <= 10) { step = st; break; } }
+    while (count(step) < 4 && step > 5) {
+      const idx = cands.indexOf(step);
+      if (idx <= 0) break;
+      step = cands[idx - 1];
     }
   }
+  ctx.font = "10px sans-serif";
+  for (let gv = Math.ceil(min / step) * step; gv <= max; gv += step) {
+    ctx.strokeStyle = "#e3e3e3"; ctx.beginPath(); ctx.moveTo(0, Y(gv)); ctx.lineTo(w, Y(gv)); ctx.stroke();
+    ctx.fillStyle = "#999"; ctx.fillText(String(gv), 2, Y(gv) - 2);
+  }
+  // 右軸：副軸の数字
+  sliced.forEach((s, si) => {
+    const sc = ownScales[si];
+    if (!sc) return;
+    ctx.fillStyle = s.color; ctx.textAlign = "right";
+    const ticks = 4;
+    for (let i = 0; i <= ticks; i++) {
+      const v = sc.lo + (sc.hi - sc.lo) * i / ticks;
+      const py = h - (v - sc.lo) / (sc.hi - sc.lo) * h;
+      ctx.fillText(String(Math.round(v * 10) / 10), w - 2, Math.min(h - 2, py + 3));
+    }
+    ctx.fillText("kg", w - 2, 10);
+    ctx.textAlign = "left";
+  });
   ctx.strokeStyle = "#bbb"; ctx.beginPath(); ctx.moveTo(0, Y(0)); ctx.lineTo(w, Y(0)); ctx.stroke();
-  for (const s of sliced) {
+  for (let si2 = 0; si2 < sliced.length; si2++) {
+    const s = sliced[si2];
     let sMin = min, sMax = max;
     if (s.own) {
-      const vs = s.values.filter(v => v != null);
-      if (!vs.length) continue;
-      sMin = Math.min.apply(null, vs); sMax = Math.max.apply(null, vs);
-      if (sMax - sMin < 1) { sMax += 0.5; sMin -= 0.5; }
-      const pad = (sMax - sMin) * 0.15; sMax += pad; sMin -= pad;
+      const sc = ownScales[si2];
+      if (!sc) continue;
+      sMin = sc.lo; sMax = sc.hi;
     }
     ctx.beginPath(); let started = false;
     s.values.forEach((v, i) => {
@@ -1038,7 +1072,7 @@ function drawFitnessChart(series) {
     { color: "#c62828", values: series.map(d => d.atl) },
     { color: "#888", values: series.map(d => d.tsb) },
     { color: "#1565c0", values: wVals, ownScale: true }
-  ], aPeriodDays, { gridStep: 25 });
+  ], aPeriodDays);
 }
 $("aPeriod").querySelectorAll(".chip").forEach(ch => ch.onclick = () => {
   aPeriodDays = Number(ch.dataset.p);
