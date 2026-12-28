@@ -74,7 +74,7 @@
 </head>
 <body>
 <header>
-  <h1>🚴 RideLog</h1><span class="ver">v1.4（端末間同期）</span>
+  <h1>🚴 RideLog</h1><span class="ver">v1.7（色分けをゾーン刺激で判定）</span>
 </header>
 <nav id="tabbar">
   <button data-nav="home" class="on">🏠 ホーム</button>
@@ -92,6 +92,15 @@
     <h2 style="margin-top:14px">今週の進捗</h2>
     <div id="dashWeek"></div>
     <h2 style="margin-top:14px">最近のアクティビティ</h2>
+    <div class="meta" style="margin-bottom:4px">色は「どの強度帯が刺激されたか」で判定します（ゾーン分布の高強度帯の時間と割合で決めます）：
+      <span style="color:#7b1fa2">■</span> VO2・最大刺激＝Z5以上が8分以上かつ全体の8%以上
+      <span style="color:#c62828">■</span> 閾値刺激＝Z4以上が15分以上かつ12%以上
+      <span style="color:#d96c00">■</span> SST・テンポ刺激＝Z3以上が25分以上かつ25%以上
+      <span style="color:#c9a227">■</span> テンポ刺激＝Z3以上が10分以上かつ15%以上
+      <span style="color:#7ba05b">■</span> 低強度（Z2中心）＝それ以外
+      <span style="color:#999">■</span> 判定不可＝パワーなし。
+      Z2以下の時間は判定に使いません。Z2はエンデュランス目的の走行でも、インターバルの休憩・つなぎでも増えるため、平均の強さで見ると誤判定するからです。休憩が長くても本編が高強度ならその色になり、Z2中心の長いライドは緑のままになります。
+    </div>
     <div id="dashRecent"></div>
   </div>
 </section>
@@ -111,6 +120,15 @@
       </span>
     </div>
     <div id="weekGrid" style="margin-top:10px"></div>
+    <div class="meta" style="margin-top:6px">実績の色は「どの強度帯が刺激されたか」で判定します（ゾーン分布の高強度帯の時間と割合で決めます）：
+      <span style="color:#7b1fa2">■</span> VO2・最大刺激＝Z5以上が8分以上かつ全体の8%以上
+      <span style="color:#c62828">■</span> 閾値刺激＝Z4以上が15分以上かつ12%以上
+      <span style="color:#d96c00">■</span> SST・テンポ刺激＝Z3以上が25分以上かつ25%以上
+      <span style="color:#c9a227">■</span> テンポ刺激＝Z3以上が10分以上かつ15%以上
+      <span style="color:#7ba05b">■</span> 低強度（Z2中心）＝それ以外
+      <span style="color:#999">■</span> 判定不可＝パワーなし。
+      Z2以下の時間は判定に使いません。Z2はエンデュランス目的の走行でも、インターバルの休憩・つなぎでも増えるため、平均の強さで見ると誤判定するからです。休憩が長くても本編が高強度ならその色になり、Z2中心の長いライドは緑のままになります。
+    </div>
     <div id="monthBox" class="hidden" style="margin-top:10px">
       <div class="row" style="gap:4px; font-size:12px; color:var(--mut); text-align:center">
         <span style="flex:1">月</span><span style="flex:1">火</span><span style="flex:1">水</span><span style="flex:1">木</span><span style="flex:1">金</span><span style="flex:1">土</span><span style="flex:1">日</span>
@@ -728,7 +746,32 @@ function actDisplayName(a, planTitle) {
   return n;
 }
 function ifOf(a) { return (a.np != null && a.ftpUsed) ? Math.round(a.np / a.ftpUsed * 100) / 100 : null; }
-function ifColor(v) { return v == null ? "#999" : v < 0.75 ? "#7ba05b" : v < 0.85 ? "#c9a227" : v < 0.95 ? "#d96c00" : v < 1.05 ? "#c62828" : "#7b1fa2"; }
+const ACT_CLASSES = [
+  { label: "低強度（Z2中心）", color: "#7ba05b" },
+  { label: "テンポ刺激", color: "#c9a227" },
+  { label: "SST・テンポ刺激", color: "#d96c00" },
+  { label: "閾値刺激", color: "#c62828" },
+  { label: "VO2・最大刺激", color: "#7b1fa2" }
+];
+function actClass(a) {
+  // ゾーン分布（各ゾーンの秒数）から「どの強度帯が刺激されたか」で判定する。
+  // Z2以下の時間は判定に使わない：エンデュランス目的の走行でも、インターバルの休憩・つなぎでも増えるため、
+  // 平均（IF）で見るとどちらのケースも誤判定する。高強度帯の絶対時間と割合だけで決める。
+  const z = a.zones || [];
+  const total = z.reduce((s, x) => s + x, 0);
+  if (!total) return { idx: -1, label: "判定不可", color: "#999" };
+  const mins = i => (z[i] || 0) / 60;
+  const z5p = mins(4) + mins(5) + mins(6); // Z5以上（105%〜）
+  const z4p = z5p + mins(3);               // Z4以上（90%〜）
+  const z3p = z4p + mins(2);               // Z3以上（75%〜）
+  const share = m => m * 60 / total;
+  if (z5p >= 8 && share(z5p) >= 0.08) return { idx: 4, label: ACT_CLASSES[4].label, color: ACT_CLASSES[4].color };
+  if (z4p >= 15 && share(z4p) >= 0.12) return { idx: 3, label: ACT_CLASSES[3].label, color: ACT_CLASSES[3].color };
+  if (z3p >= 25 && share(z3p) >= 0.25) return { idx: 2, label: ACT_CLASSES[2].label, color: ACT_CLASSES[2].color };
+  if (z3p >= 10 && share(z3p) >= 0.15) return { idx: 1, label: ACT_CLASSES[1].label, color: ACT_CLASSES[1].color };
+  return { idx: 0, label: ACT_CLASSES[0].label, color: ACT_CLASSES[0].color };
+}
+function ifColor(v) { return v == null ? "#999" : ACT_CLASSES[v < 0.75 ? 0 : v < 0.85 ? 1 : v < 0.95 ? 2 : v < 1.05 ? 3 : 4].color; }
 function drawSpark(canvas, a) {
   if (!canvas || !canvas.clientWidth || !a.series || !a.series.power.length) return;
   const dpr = window.devicePixelRatio || 1;
@@ -804,7 +847,7 @@ window.renderDashboard = async function () {
   const recent = acts.slice().sort((a, b) => b.start - a.start).slice(0, 5);
   $("dashRecent").innerHTML = recent.length ? recent.map(x => {
     const ifv = ifOf(x);
-    return "<div data-actid='" + x.id + "' style='border-left:5px solid " + ifColor(ifv) + "; border-bottom:1px solid var(--line); padding:7px 8px; cursor:pointer'>"
+    return "<div data-actid='" + x.id + "' style='border-left:5px solid " + actClass(x).color + "; border-bottom:1px solid var(--line); padding:7px 8px; cursor:pointer'>"
       + "<b>" + escapeHtml(actDisplayName(x, planByDate[x.date])) + "</b> <span class='meta'>" + x.date + "</span>"
       + "<div class='meta' style='margin-top:2px'>" + fmtDur(x.durSec) + " ／ " + (x.distM != null ? (x.distM / 1000).toFixed(1) + "km ／ " : "") + "NP " + (x.np != null ? x.np + "W" : "-") + " ／ IF " + (ifv != null ? ifv : "-") + " ／ TSS " + (x.tss != null ? Math.round(x.tss) : "-") + "</div></div>";
   }).join("") : "<span class='meta'>まだ記録がありません。</span>";
@@ -1455,7 +1498,7 @@ async function renderWeek() {
       wkActTss += a.tss;
       inner += a.items.map(x => {
         const ifv = ifOf(x);
-        return "<div style='margin-top:7px; border-left:5px solid " + ifColor(ifv) + "; padding-left:8px'><b>" + escapeHtml(actDisplayName(x, p ? p.title : null)) + "</b>"
+        return "<div style='margin-top:7px; border-left:5px solid " + actClass(x).color + "; padding-left:8px'><b>" + escapeHtml(actDisplayName(x, p ? p.title : null)) + "</b>"
           + "<div class='meta'>✓ " + (x.distM != null ? (x.distM / 1000).toFixed(1) + "km ／ " : "") + fmtDur(x.durSec) + " ／ NP " + (x.np != null ? x.np + "W" : "-") + " ／ IF " + (ifv != null ? ifv : "-") + " ／ TSS " + (x.tss != null ? Math.round(x.tss) : "-") + "</div>"
           + "<canvas class='spark' data-spark='" + x.id + "' height='36' style='margin-top:3px'></canvas></div>";
       }).join("");
