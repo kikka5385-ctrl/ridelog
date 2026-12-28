@@ -70,11 +70,28 @@
     .cols2 { display:grid; grid-template-columns:1fr 1fr; gap:0 14px; align-items:start; }
     .cols2 > .card { margin-top:0; }
   }
+.home-grid { display:flex; flex-direction:column; gap:12px; }
+@media (min-width: 900px) {
+  .home-grid { display:grid; grid-template-columns: minmax(0,1fr) 330px; grid-template-areas: "today side" "feed side"; align-items:start; }
+  .home-today { grid-area: today; }
+  .home-side { grid-area: side; display:flex; flex-direction:column; gap:12px; }
+  .home-feed { grid-area: feed; }
+}
+.feed-date { font-weight:700; margin:16px 0 6px; color:var(--ink); }
+.feed-card { background:var(--card); border:1px solid var(--line); border-left:6px solid #999; border-radius:8px; padding:10px 12px; margin-bottom:10px; cursor:pointer; }
+.feed-card .nm { font-weight:700; font-size:1.02em; }
+.feed-stats { display:flex; gap:18px; flex-wrap:wrap; margin-top:8px; }
+.feed-stats .s .k { font-size:.72em; color:var(--mut); }
+.feed-stats .s .v { font-weight:700; font-size:1.05em; }
+.feed-stats2 { margin-top:4px; color:var(--mut); font-size:.85em; }
+.feed-cmt { margin-top:6px; color:var(--mut); font-size:.88em; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.verdict-badge { display:inline-block; padding:1px 8px; border-radius:9px; color:#fff; font-size:.78em; font-weight:700; vertical-align:middle; }
+.feed-cv { width:100%; height:74px; display:block; margin-top:8px; }
 </style>
 </head>
 <body>
 <header>
-  <h1>🚴 RideLog</h1><span class="ver">v3.1（筋トレチェック入力）</span>
+  <h1>🚴 RideLog</h1><span class="ver">v3.2（ホーム刷新）</span>
 </header>
 <nav id="tabbar">
   <button data-nav="home" class="on">🏠 ホーム</button>
@@ -85,24 +102,17 @@
 </nav>
 <main>
 <section class="page on" data-page="home">
-  <div class="card" id="dashCard">
-    <h2>ダッシュボード</h2>
-    <div id="dashToday"></div>
-    <div class="grid" id="dashFit" style="margin-top:10px"></div>
-    <h2 style="margin-top:14px">今週の進捗</h2>
-    <div id="dashWeek"></div>
-    <h2 style="margin-top:14px">最近のアクティビティ</h2>
-    <div class="meta" style="margin-bottom:4px">色は「どの強度帯が刺激されたか」で判定します（ゾーン分布の高強度帯の時間と割合で決めます）：
-      <span style="color:#7b1fa2">■</span> VO2・最大刺激＝Z5以上が8分以上かつ全体の8%以上
-      <span style="color:#c62828">■</span> 閾値刺激＝Z4以上が15分以上かつ12%以上
-      <span style="color:#d96c00">■</span> SST・テンポ刺激＝Z3以上が25分以上かつ25%以上
-      <span style="color:#c9a227">■</span> テンポ刺激＝Z3以上が10分以上かつ15%以上。
-      時間が足りなくても割合が非常に高い場合はその段階になります（VO2＝Z5以上が3分以上かつ30%以上、閾値＝Z4以上が5分以上かつ40%以上、SST＝Z3以上が10分以上かつ50%以上、テンポ＝Z3以上が5分以上かつ35%以上）。逆に、絶対時間が充分に長い場合は割合を満たさなくてもその段階になります（VO2＝Z5以上15分、閾値＝Z4以上30分、SST＝Z3以上45分、テンポ＝Z3以上20分）
-      <span style="color:#7ba05b">■</span> 低強度（Z2中心）＝それ以外
-      <span style="color:#999">■</span> 判定不可＝パワーなし。
-      Z2以下の時間は判定に使いません。Z2はエンデュランス目的の走行でも、インターバルの休憩・つなぎでも増えるため、平均の強さで見ると誤判定するからです。休憩が長くても本編が高強度ならその色になり、Z2中心の長いライドは緑のままになります。
+  <div class="row" style="justify-content:space-between; margin-bottom:10px">
+    <h2 style="margin:0">ホーム</h2>
+    <button class="sub" id="homeImportBtn">⬆ FIT取り込み</button>
+  </div>
+  <div class="home-grid">
+    <div class="card home-today" id="dashToday"></div>
+    <div class="home-side">
+      <div class="card" id="dashFitCard"><h2>フィットネス</h2><div id="dashFit"></div></div>
+      <div class="card" id="dashWeekCard"><h2>今週の進捗</h2><div id="dashWeek"></div></div>
     </div>
-    <div id="dashRecent"></div>
+    <div class="home-feed"><div id="feedWrap"></div></div>
   </div>
 </section>
 <section class="page" data-page="calendar">
@@ -913,16 +923,152 @@ function drawSpark(canvas, a) {
   ctx.strokeStyle = "#3c6e1f"; ctx.lineWidth = 1.2; ctx.stroke();
 }
 
-/* ================= ダッシュボード ================= */
+/* ================= ホーム（Strava風ダッシュボード） ================= */
+const FEED_ZONE_COLORS = ["#b0b0b0", "#7ba05b", "#c9a227", "#d96c00", "#c62828", "#7b1fa2", "#4a148c"];
+function feedZoneIdx(w, ftp) {
+  const f = w / ftp;
+  for (let i = 0; i < ZONE_BOUNDS.length; i++) if (f < ZONE_BOUNDS[i]) return i;
+  return 6;
+}
+function drawFeedProfile(cv, a) {
+  const dpr = window.devicePixelRatio || 1;
+  const w = (cv.clientWidth || 600), h = 74;
+  cv.width = w * dpr; cv.height = h * dpr;
+  const ctx = cv.getContext("2d"); ctx.scale(dpr, dpr);
+  const s = a.series || {};
+  let vals = null, mode = "power";
+  if (s.power && s.power.some(v => v != null)) vals = s.power;
+  else if (s.hr && s.hr.some(v => v != null)) { vals = s.hr; mode = "hr"; }
+  else if (s.altitude && s.altitude.some(v => v != null)) { vals = s.altitude; mode = "alt"; }
+  if (!vals) { ctx.fillStyle = "#eee"; ctx.fillRect(0, 0, w, h); return; }
+  const ftp = a.ftpUsed || getFtp();
+  const N = 140, bucket = Math.max(1, Math.floor(vals.length / N));
+  const cols = [];
+  for (let i = 0; i < vals.length; i += bucket) {
+    let mx = null;
+    for (let j = i; j < Math.min(vals.length, i + bucket); j++) { const v = vals[j]; if (v != null && (mx == null || v > mx)) mx = v; }
+    cols.push(mx);
+  }
+  let max = 0, min = Infinity;
+  cols.forEach(v => { if (v != null) { if (v > max) max = v; if (v < min) min = v; } });
+  if (mode === "power") { max = Math.max(max, ftp * 1.1); min = 0; }
+  if (mode === "hr") { min = Math.max(0, min - 10); }
+  if (!(max > min)) max = min + 1;
+  const cw = w / cols.length;
+  cols.forEach((v, i) => {
+    if (v == null) return;
+    const bh = (v - min) / (max - min) * (h - 4);
+    ctx.fillStyle = mode === "power" ? FEED_ZONE_COLORS[feedZoneIdx(v, ftp)] : (mode === "hr" ? "#c62828" : "#607d8b");
+    ctx.globalAlpha = mode === "power" ? 0.55 : 0.4;
+    ctx.fillRect(i * cw, h - bh, Math.max(1, cw - 0.5), bh);
+  });
+  ctx.globalAlpha = 1;
+  ctx.beginPath(); let started = false;
+  cols.forEach((v, i) => {
+    if (v == null) { started = false; return; }
+    const px = i * cw + cw / 2, py = h - (v - min) / (max - min) * (h - 4) - 1;
+    started ? ctx.lineTo(px, py) : ctx.moveTo(px, py); started = true;
+  });
+  ctx.strokeStyle = mode === "hr" ? "#c62828" : "#37474f"; ctx.lineWidth = 1.1; ctx.stroke();
+}
+function elevGainOf(a) {
+  const alt = a.series && a.series.altitude;
+  if (!alt || alt.length < 10) return null;
+  const sm = [];
+  for (let i = 0; i < alt.length; i++) {
+    let sum = 0, n = 0;
+    for (let j = Math.max(0, i - 2); j <= Math.min(alt.length - 1, i + 2); j++) if (alt[j] != null) { sum += alt[j]; n++; }
+    sm.push(n ? sum / n : null);
+  }
+  let gain = 0;
+  for (let i = 1; i < sm.length; i++) if (sm[i] != null && sm[i - 1] != null && sm[i] > sm[i - 1]) gain += sm[i] - sm[i - 1];
+  return Math.round(gain);
+}
+function isStrengthAct(a) { return /strength|筋トレ|weight|ウェイト/i.test((a.type || "") + " " + (a.name || "")); }
+function planIsQuality(p, ftp) { return (p.steps || []).some(s => ((s.watts != null ? s.watts : s.to) || 0) >= ftp * 0.9); }
+function verdictBadgeHtml(r) {
+  if (!r || !r.verdict) return "";
+  return " <span class='verdict-badge' style='background:" + verdictColor(r.verdict) + "'>" + escapeHtml(r.verdict) + "</span>";
+}
+const FEED_LEGEND = "色は「どの強度帯が刺激されたか」で判定します（ゾーン分布の高強度帯の時間と割合で決めます）："
+  + "<span style='color:#7b1fa2'>■</span> VO2・最大刺激＝Z5以上が8分以上かつ全体の8%以上 "
+  + "<span style='color:#c62828'>■</span> 閾値刺激＝Z4以上が15分以上かつ12%以上 "
+  + "<span style='color:#d96c00'>■</span> SST・テンポ刺激＝Z3以上が25分以上かつ25%以上 "
+  + "<span style='color:#c9a227'>■</span> テンポ刺激＝Z3以上が10分以上かつ15%以上。"
+  + "時間が足りなくても割合が非常に高い場合はその段階になります（VO2＝Z5以上が3分以上かつ30%以上、閾値＝Z4以上が5分以上かつ40%以上、SST＝Z3以上が10分以上かつ50%以上、テンポ＝Z3以上が5分以上かつ35%以上）。逆に、絶対時間が充分に長い場合は割合を満たさなくてもその段階になります（VO2＝Z5以上15分、閾値＝Z4以上30分、SST＝Z3以上45分、テンポ＝Z3以上20分） "
+  + "<span style='color:#7ba05b'>■</span> 低強度（Z2中心）＝それ以外 "
+  + "<span style='color:#999'>■</span> 判定不可＝パワーなし。"
+  + "Z2以下の時間は判定に使いません。Z2はエンデュランス目的の走行でも、インターバルの休憩・つなぎでも増えるため、平均の強さで見ると誤判定するからです。";
+window._feedLimit = 20;
+function feedDateLabel(ds, todayStr) {
+  if (ds === todayStr) return "今日";
+  const y = new Date(); y.setDate(y.getDate() - 1);
+  if (ds === fmtDate(Math.floor(y.getTime() / 1000))) return "昨日";
+  const d = new Date(ds + "T00:00:00");
+  return (d.getMonth() + 1) + "月" + d.getDate() + "日（" + "日月火水木金土"[d.getDay()] + "）";
+}
+function renderFeed() {
+  const ctx = window._feedCtx;
+  if (!ctx) return;
+  const { acts, rmap, planByDate, todayStr } = ctx;
+  const sorted = acts.slice().sort((a, b) => b.start - a.start);
+  const shown = sorted.slice(0, window._feedLimit);
+  let html = "", lastDate = null;
+  for (const x of shown) {
+    if (x.date !== lastDate) { html += "<div class='feed-date'>" + feedDateLabel(x.date, todayStr) + "</div>"; lastDate = x.date; }
+    const r = rmap[x.date];
+    const cls = actClass(x);
+    if (isStrengthAct(x)) {
+      html += "<div class='feed-card' data-actid='" + x.id + "' style='border-left-color:" + cls.color + "; padding:7px 12px'>"
+        + "<span class='nm'>" + escapeHtml(actDisplayName(x, planByDate[x.date])) + "</span> <span class='meta'>" + fmtDur(x.durSec) + "</span>" + verdictBadgeHtml(r) + "</div>";
+      continue;
+    }
+    const ifv = ifOf(x);
+    const gain = elevGainOf(x);
+    const spd = (x.distM != null && x.durSec > 0) ? (x.distM / x.durSec * 3.6).toFixed(1) : null;
+    const stat = (k, v) => "<div class='s'><div class='k'>" + k + "</div><div class='v'>" + v + "</div></div>";
+    html += "<div class='feed-card' data-actid='" + x.id + "' style='border-left-color:" + cls.color + "'>"
+      + "<div><span class='nm'>" + escapeHtml(actDisplayName(x, planByDate[x.date])) + "</span>" + verdictBadgeHtml(r)
+      + ((r && r.strengthDone) || strengthDoneFor(x.date, rmap) ? " <span class='meta'>🏋 筋トレ実施</span>" : "") + "</div>"
+      + "<canvas class='feed-cv' data-feedcv='" + x.id + "'></canvas>"
+      + "<div class='feed-stats'>"
+      + stat("時間", fmtDur(x.durSec))
+      + stat("距離", x.distM != null ? (x.distM / 1000).toFixed(1) + " km" : "-")
+      + stat("NP", x.np != null ? x.np + " W" : "-")
+      + stat("TSS", x.tss != null ? Math.round(x.tss) : "-")
+      + "</div>"
+      + "<div class='feed-stats2'>IF " + (ifv != null ? ifv : "-")
+      + (x.avgHr != null ? " ／ 平均心拍 " + Math.round(x.avgHr) + " bpm" : "")
+      + (spd != null ? " ／ 平均速度 " + spd + " km/h" : "")
+      + (gain != null ? " ／ 獲得標高 " + gain + " m" : "")
+      + "</div>"
+      + (r && r.comment ? "<div class='feed-cmt'>" + escapeHtml(r.comment.split("\n")[0]) + "</div>" : "")
+      + "</div>";
+  }
+  if (!sorted.length) html = "<div class='card'><span class='meta'>まだ記録がありません。FITを取り込むとここに並びます。</span></div>";
+  if (sorted.length > shown.length) html += "<div style='text-align:center; margin:6px 0'><button class='sub' id='feedMore'>もっと見る（残り " + (sorted.length - shown.length) + " 件）</button></div>";
+  if (sorted.length) html += "<div class='meta' style='margin-top:10px'>" + FEED_LEGEND + "</div>";
+  $("feedWrap").innerHTML = html;
+  const byId = {}; acts.forEach(a => byId[a.id] = a);
+  $("feedWrap").querySelectorAll("[data-feedcv]").forEach(cv => { const a = byId[cv.dataset.feedcv]; if (a) drawFeedProfile(cv, a); });
+  $("feedWrap").querySelectorAll("[data-actid]").forEach(el => el.onclick = () => showDetail(el.dataset.actid));
+  const more = $("feedMore");
+  if (more) more.onclick = () => { window._feedLimit += 20; renderFeed(); };
+}
+
 window.renderDashboard = async function () {
   const todayStr = fmtDate(Math.floor(Date.now() / 1000));
   const plans = await dbPlansAll();
   const acts = await dbAll();
   const ftp = getFtp();
+  const rmapD = await dbReviewMap();
   const tp = plans.find(p => p.date === todayStr);
   const ta = acts.filter(a => a.date === todayStr);
-  let todayHtml = "<div class='meta'>今日（" + todayStr + "）</div>";
-  if (tp) {
+  // 今日カード
+  let todayHtml = "<h2 style='margin-top:0'>今日（" + todayStr + "）</h2>";
+  if (tp && /休養/.test(tp.title || "")) {
+    todayHtml += "<div style='margin-top:4px'>今日は<b>休養日</b>です。</div>";
+  } else if (tp) {
     const tot = planTotals(tp.steps || [], ftp);
     todayHtml += "<div style='margin-top:4px'><b>" + escapeHtml(tp.title || "計画") + "</b> <span class='meta'>" + fmtDur(tot.dur) + " / 推定NP " + (tot.np != null ? tot.np + "W" : "-") + " / 推定TSS " + (tot.tss != null ? tot.tss : "-") + "</span></div>";
   } else {
@@ -931,46 +1077,65 @@ window.renderDashboard = async function () {
   if (ta.length) {
     todayHtml += ta.map(x => "<div style='color:var(--green); margin-top:4px'>✓ 実績：" + (x.distM != null ? (x.distM / 1000).toFixed(1) + "km ／ " : "") + fmtDur(x.durSec) + " ／ NP " + (x.np != null ? x.np + "W" : "-") + " ／ TSS " + (x.tss != null ? Math.round(x.tss) : "-") + "</div>").join("");
   }
-  const rmapD = await dbReviewMap();
   todayHtml += strengthChkHtml(todayStr, rmapD, tp);
   if (rmapD[todayStr]) todayHtml += reviewHtml(rmapD[todayStr], true);
   todayHtml += "<div class='row' style='margin-top:8px'><button class='sub' id='dashPlanBtn'>" + (tp ? "今日の配置を変更" : "今日に計画を配置") + "</button></div>";
+  const tomD = new Date(); tomD.setDate(tomD.getDate() + 1);
+  const tomStr = fmtDate(Math.floor(tomD.getTime() / 1000));
+  const tomPlan = plans.find(p => p.date === tomStr);
+  todayHtml += "<div class='meta' style='margin-top:8px'>明日：" + (tomPlan ? escapeHtml(tomPlan.title || "計画") + "（" + fmtDur(planTotals(tomPlan.steps || [], ftp).dur) + "）" : "計画なし") + "</div>";
   $("dashToday").innerHTML = todayHtml;
   $("dashPlanBtn").onclick = () => { showPage("calendar"); openPlanEditor(todayStr); };
   $("dashToday").querySelectorAll("[data-strength]").forEach(chk => chk.onchange = () => setStrength(chk.dataset.strength, chk.checked));
-  // フィットネス
+  // フィットネス要約
   if (acts.length) {
     const daily = {};
     acts.forEach(a => { if (a.tss != null) daily[a.date] = (daily[a.date] || 0) + a.tss; });
     const firstDate = acts.map(a => a.date).sort()[0];
     const series = computeFitness(daily, firstDate, todayStr);
     const last = series[series.length - 1];
-    $("dashFit").innerHTML = [["CTL", Math.round(last.ctl)], ["ATL", Math.round(last.atl)], ["TSB", Math.round(last.tsb)]]
-      .map(([k, v]) => "<div class='stat'><div class='k'>" + k + "</div><div class='v'>" + v + "</div></div>").join("");
+    $("dashFit").innerHTML = "<div class='grid'>" + [["CTL", Math.round(last.ctl)], ["ATL", Math.round(last.atl)], ["TSB", Math.round(last.tsb)]]
+      .map(([k, v]) => "<div class='stat'><div class='k'>" + k + "</div><div class='v'>" + v + "</div></div>").join("") + "</div>"
+      + "<canvas id='fitSpark' style='width:100%; height:38px; display:block; margin-top:6px; cursor:pointer'></canvas>"
+      + "<div class='meta'>直近6週間のCTL（タップで分析へ）</div>";
+    const cv = $("fitSpark");
+    const dpr = window.devicePixelRatio || 1;
+    const w = cv.clientWidth || 300, h = 38;
+    cv.width = w * dpr; cv.height = h * dpr;
+    const c2 = cv.getContext("2d"); c2.scale(dpr, dpr);
+    const tail = series.slice(-42);
+    const mx = Math.max(...tail.map(p => p.ctl), 1);
+    c2.beginPath();
+    tail.forEach((p, i) => { const px = i / Math.max(1, tail.length - 1) * w, py = h - (p.ctl / mx) * (h - 4) - 2; i ? c2.lineTo(px, py) : c2.moveTo(px, py); });
+    c2.strokeStyle = "#3c6e1f"; c2.lineWidth = 1.4; c2.stroke();
+    cv.onclick = () => showPage("analysis");
   } else {
     $("dashFit").innerHTML = "<span class='meta'>記録を取り込むとCTL／ATL／TSBが出ます。</span>";
   }
-  // 今週の進捗（月曜始まり）
+  // 今週の進捗（月曜始まり・分母は週全体の計画）
   const d = new Date(); const dow = (d.getDay() + 6) % 7; d.setDate(d.getDate() - dow); d.setHours(0, 0, 0, 0);
   const wkStart = fmtDate(Math.floor(d.getTime() / 1000));
   const dEnd = new Date(d); dEnd.setDate(dEnd.getDate() + 6);
   const wkEnd = fmtDate(Math.floor(dEnd.getTime() / 1000));
-  let planTss = 0, actTss = 0;
-  plans.forEach(p => { if (p.date >= wkStart && p.date <= wkEnd) planTss += planTotals(p.steps || [], ftp).tss || 0; });
-  acts.forEach(a => { if (a.date >= wkStart && a.date <= wkEnd) actTss += a.tss || 0; });
+  let planTss = 0, actTss = 0, planDur = 0, actDur = 0, qTotal = 0, qDone = 0;
+  const actDates = new Set(acts.map(a => a.date));
+  plans.forEach(p => {
+    if (p.date < wkStart || p.date > wkEnd) return;
+    const t = planTotals(p.steps || [], ftp);
+    planTss += t.tss || 0; planDur += t.dur || 0;
+    if (planIsQuality(p, ftp)) { qTotal++; if (p.date <= todayStr && (actDates.has(p.date) || rmapD[p.date])) qDone++; }
+  });
+  acts.forEach(a => { if (a.date >= wkStart && a.date <= wkEnd) { actTss += a.tss || 0; actDur += a.durSec || 0; } });
   const pct = planTss > 0 ? Math.min(100, Math.round(actTss / planTss * 100)) : (actTss > 0 ? 100 : 0);
+  let remain = 0; { const rd = new Date(); while (fmtDate(Math.floor(rd.getTime() / 1000)) < wkEnd) { rd.setDate(rd.getDate() + 1); remain++; } }
   $("dashWeek").innerHTML = "<div class='bar-row'><span class='nm'>実績 " + Math.round(actTss) + " / 計画 " + Math.round(planTss) + "</span><span class='bar-track'><span class='bar-fill' style='display:block;width:" + pct + "%'></span></span><span>" + pct + "%</span></div>"
-    + "<div class='meta'>" + wkStart + " 〜 " + wkEnd + "</div>";
-  // 最近のアクティビティ
+    + "<div class='meta'>時間 " + fmtDur(actDur) + " / " + fmtDur(planDur) + " ・ 実施 " + acts.filter(a => a.date >= wkStart && a.date <= wkEnd).length + " 件"
+    + (qTotal ? " ・ 品質日 済 " + qDone + " / " + qTotal : "")
+    + " ・ あと " + remain + " 日（" + wkStart + " 〜 " + wkEnd + "）</div>";
+  // フィード
   const planByDate = {}; plans.forEach(p => planByDate[p.date] = p.title);
-  const recent = acts.slice().sort((a, b) => b.start - a.start).slice(0, 5);
-  $("dashRecent").innerHTML = recent.length ? recent.map(x => {
-    const ifv = ifOf(x);
-    return "<div data-actid='" + x.id + "' style='border-left:5px solid " + actClass(x).color + "; border-bottom:1px solid var(--line); padding:7px 8px; cursor:pointer'>"
-      + "<b>" + escapeHtml(actDisplayName(x, planByDate[x.date])) + "</b> <span class='meta'>" + x.date + "</span>"
-      + "<div class='meta' style='margin-top:2px'>" + fmtDur(x.durSec) + " ／ " + (x.distM != null ? (x.distM / 1000).toFixed(1) + "km ／ " : "") + "NP " + (x.np != null ? x.np + "W" : "-") + " ／ IF " + (ifv != null ? ifv : "-") + " ／ TSS " + (x.tss != null ? Math.round(x.tss) : "-") + "</div></div>";
-  }).join("") : "<span class='meta'>まだ記録がありません。</span>";
-  $("dashRecent").querySelectorAll("[data-actid]").forEach(el => el.onclick = () => showDetail(el.dataset.actid));
+  window._feedCtx = { acts: acts, rmap: rmapD, planByDate: planByDate, todayStr: todayStr };
+  renderFeed();
 };
 
 /* ================= intervals.icu連携（体重） ================= */
@@ -1913,6 +2078,7 @@ $("woZwo").onclick = () => {
   setTimeout(() => URL.revokeObjectURL(a.href), 4000);
 };
 $("woImportBtn").onclick = () => $("woFile").click();
+$("homeImportBtn").onclick = () => $("fitFile").click();
 $("woFile").addEventListener("change", async e => {
   const files = Array.from(e.target.files || []);
   e.target.value = "";
