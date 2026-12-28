@@ -1,0 +1,1 @@
+{"background_color":"#f7f7f4","description":"個人用トレーニング計画・記録アプリ","display":"standalone","icons":[{"sizes":"any","src":"data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🚴</text></svg>","type":"image/svg+xml"}],"name":"RideLog","scope":"./","short_name":"RideLog","start_url":"./index.html","theme_color":"#3c6e1f"}

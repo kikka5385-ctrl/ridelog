@@ -1,0 +1,1287 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#3c6e1f">
+<title>RideLog</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🚴</text></svg>">
+<style>
+  :root { --green:#3c6e1f; --line:#ddd; --mut:#666; --bg:#f7f7f4; }
+  * { box-sizing: border-box; }
+  body { margin:0; font-family: system-ui, -apple-system, "Hiragino Sans", sans-serif; background:var(--bg); color:#222; }
+  header { background:var(--green); color:#fff; padding:10px 14px; display:flex; align-items:center; gap:10px; position:sticky; top:0; z-index:5; }
+  header h1 { font-size:18px; margin:0; }
+  header .ver { font-size:12px; opacity:.85; }
+  main { max-width:860px; margin:0 auto; padding:12px; }
+  .card { background:#fff; border:1px solid var(--line); border-radius:8px; padding:12px 14px; margin-bottom:12px; }
+  .card h2 { font-size:15px; margin:0 0 8px; }
+  .meta { color:var(--mut); font-size:13px; white-space:pre-line; }
+  button { background:var(--green); color:#fff; border:0; border-radius:6px; padding:8px 14px; font-size:14px; cursor:pointer; }
+  button.sub { background:#fff; color:var(--green); border:1px solid var(--green); }
+  button.danger { background:#b3261e; }
+  button:disabled { opacity:.5; }
+  input[type=number], input[type=text] { padding:7px 9px; border:1px solid var(--line); border-radius:6px; font-size:14px; width:110px; }
+  .row { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+  #drop { border:2px dashed #b9c9a8; border-radius:8px; padding:18px; text-align:center; color:var(--mut); background:#fbfcf8; }
+  #drop.over { background:#eef5e2; }
+  progress { width:100%; height:14px; }
+  table { width:100%; border-collapse:collapse; font-size:14px; }
+  th, td { padding:7px 6px; border-bottom:1px solid var(--line); text-align:right; }
+  th:first-child, td:first-child { text-align:left; }
+  tr.act { cursor:pointer; }
+  tr.act:hover { background:#f2f7ea; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(120px,1fr)); gap:8px; }
+  .stat { background:#f4f8ee; border-radius:6px; padding:8px 10px; }
+  .stat .v { font-size:19px; font-weight:700; }
+  .stat .k { font-size:12px; color:var(--mut); }
+  .chip { display:inline-block; border:1px solid var(--line); border-radius:999px; padding:4px 11px; font-size:13px; cursor:pointer; background:#fff; }
+  .chip.on { background:var(--green); color:#fff; border-color:var(--green); }
+  .bar-row { display:flex; align-items:center; gap:8px; font-size:12px; margin:3px 0; }
+  .bar-row .nm { width:86px; color:var(--mut); }
+  .bar-track { flex:1; background:#eee; border-radius:3px; height:10px; }
+  .bar-fill { background:var(--green); height:10px; border-radius:3px; }
+  canvas { width:100%; display:block; }
+  .hidden { display:none; }
+  #toast { position:fixed; left:50%; bottom:18px; transform:translateX(-50%); background:#333; color:#fff; padding:9px 16px; border-radius:999px; font-size:14px; opacity:0; transition:opacity .3s; pointer-events:none; max-width:92vw; text-align:center; }
+  #toast.show { opacity:.94; }
+  /* ページ分割・ナビ・レスポンシブ */
+  .page { display:none; }
+  .page.on { display:block; }
+  #tabbar { position:fixed; left:0; right:0; bottom:0; background:var(--green-d); display:flex; z-index:60; }
+  #tabbar button { flex:1; background:none; border:none; color:#cfe3c0; padding:10px 2px calc(10px + env(safe-area-inset-bottom)); font-size:12px; cursor:pointer; }
+  #tabbar button.on { color:#fff; font-weight:700; box-shadow:inset 0 2px 0 #fff; }
+  body { padding-bottom:60px; }
+  @media (min-width: 900px) {
+    #tabbar { top:0; bottom:0; right:auto; width:188px; flex-direction:column; justify-content:flex-start; padding-top:76px; }
+    #tabbar button { flex:none; text-align:left; padding:13px 20px; font-size:14px; }
+    #tabbar button.on { box-shadow:inset 3px 0 0 #fff; }
+    body { padding-bottom:0; }
+    header { padding-left:208px; }
+    main { margin-left:188px; max-width:1080px; }
+    .cols2 { display:grid; grid-template-columns:1fr 1fr; gap:0 14px; align-items:start; }
+    .cols2 > .card { margin-top:0; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <h1>🚴 RideLog</h1><span class="ver">v0.9（ページ分割 第1段）</span>
+</header>
+<nav id="tabbar">
+  <button data-nav="home" class="on">🏠 ホーム</button>
+  <button data-nav="calendar">📅 カレンダー</button>
+  <button data-nav="workouts">🚴 ワークアウト</button>
+  <button data-nav="analysis">📊 分析</button>
+  <button data-nav="settings">⚙️ 設定</button>
+</nav>
+<main>
+<section class="page on" data-page="home">
+  <div class="card">
+    <h2>FIT取り込み</h2>
+    <div id="drop">
+      .fit / .fit.gz をここにドロップするか<br>
+      <button id="pick" style="margin-top:8px">FITファイルを選ぶ（複数可）</button>
+      <input type="file" id="files" accept=".fit,.gz" multiple class="hidden">
+    </div>
+    <div id="prog" class="hidden" style="margin-top:10px">
+      <progress id="progBar" max="100" value="0"></progress>
+      <div class="meta" id="progText"></div>
+    </div>
+    <div class="meta" id="importResult" style="margin-top:8px"></div>
+  </div>
+
+</section>
+<section class="page" data-page="calendar">
+  <div class="card" id="planCard">
+    <h2>計画カレンダー</h2>
+    <div class="row" style="justify-content:space-between">
+      <span>
+        <button class="sub" id="prevWeek">← 前週</button>
+        <button class="sub" id="thisWeek">今週</button>
+        <button class="sub" id="nextWeek">次週 →</button>
+      </span>
+      <b id="weekLabel"></b>
+    </div>
+    <div class="grid" id="weekGrid" style="grid-template-columns:repeat(7,1fr); margin-top:10px"></div>
+    <div class="meta" style="margin-top:6px">日付をクリックすると、ワークアウトを配置できます。実績がある日は ✓ と実績TSSが出ます。</div>
+  </div>
+
+</section>
+<section class="page" data-page="workouts">
+  <div class="card" id="workoutsCard">
+    <h2>ワークアウト</h2>
+    <div class="row">
+      <button id="woNew">新規作成</button>
+      <button class="sub" id="woImportBtn">ZWOファイルを取り込む（複数可）</button>
+      <input type="file" id="woFile" accept=".zwo" multiple class="hidden">
+    </div>
+    <div id="woList" style="margin-top:10px"><span class="meta">まだワークアウトがありません。</span></div>
+    <div class="meta" style="margin-top:6px">ワークアウトはここで作り、カレンダーの日付から配置します。配置はその時点のコピーなので、後からワークアウトを直しても配置済みの計画は変わりません。</div>
+  </div>
+
+  <div class="card hidden" id="workoutEditor">
+    <div class="row" style="justify-content:space-between">
+      <h2 id="woEdTitle" style="margin:0">ワークアウトの編集</h2>
+      <button class="sub" id="woClose">閉じる</button>
+    </div>
+    <div class="row" style="margin-top:10px">
+      <label>名前 <input type="text" id="woName" placeholder="例：SST 3x12" style="width:220px"></label>
+    </div>
+    <textarea id="woText" rows="9" style="width:100%; margin-top:8px; padding:9px; border:1px solid var(--line); border-radius:6px; font-family:ui-monospace, monospace; font-size:14px"></textarea>
+    <div class="meta">書き方：1行に1ステップ「時間 パワー」。時間は 10m / 10min / 30s / 30sec / 1h30m、パワーは 65%（FTP比）/ 200W / Z2。
+繰り返しは「4x 3m 110% / 3m 55%」（110% 3分＋55% 3分を4回）。だんだん上げ下げする場合は「10m 50-70%」のように範囲で書けます（W指定・Z1-Z2も可）。# で始まる行はメモです。</div>
+    <canvas id="woChart" height="110" style="margin-top:8px"></canvas>
+    <div class="meta" id="woTotals"></div>
+    <div class="row" style="margin-top:10px">
+      <button id="woSave">保存</button>
+      <button class="danger" id="woDelete">このワークアウトを削除</button>
+      <button class="sub" id="woZwo">ZWO書き出し</button>
+    </div>
+  </div>
+
+</section>
+<section class="page" data-page="calendar">
+  <div class="card hidden" id="placePanel">
+    <div class="row" style="justify-content:space-between">
+      <h2 id="ppTitle" style="margin:0">計画の配置</h2>
+      <button class="sub" id="ppClose">閉じる</button>
+    </div>
+    <div class="meta" id="ppCurrent" style="margin-top:8px"></div>
+    <div class="row" style="margin-top:10px">
+      <select id="ppSelect" style="padding:7px; border:1px solid var(--line); border-radius:6px"></select>
+      <button id="ppPlace">この日に配置する</button>
+      <button class="danger" id="ppRemove">配置を外す</button>
+    </div>
+    <div class="meta" id="ppInfo" style="margin-top:6px"></div>
+  </div>
+
+</section>
+<section class="page" data-page="analysis">
+  <div class="card" id="analysisCard">
+    <h2>分析</h2>
+    <div class="grid" id="aBig"></div>
+    <div class="row" style="margin-top:10px" id="aPeriod">
+      <span class="chip" data-p="182">直近6ヶ月</span>
+      <span class="chip on" data-p="365">直近1年</span>
+      <span class="chip" data-p="0">全期間</span>
+    </div>
+    <canvas id="aChart" height="180" style="margin-top:6px"></canvas>
+    <div class="meta">CTL（Fitness）＝緑／ATL（Fatigue）＝赤／TSB（Form）＝灰。TSBは前日終了時点のCTL−ATLです。今日のCTL／ATLには今日の実績を含みます。</div>
+    <h2 style="margin-top:14px">週次サマリ（直近8週）</h2>
+    <div id="aWeekly"></div>
+    <h2 style="margin-top:14px">パワーベスト（全期間）</h2>
+    <div id="aMmp"></div>
+    <canvas id="aMmpChart" height="150" style="margin-top:6px"></canvas>
+    <h2 style="margin-top:14px">体重・FTP・W/kg</h2>
+    <div class="grid" id="aPhys"></div>
+    <canvas id="aPhysChart" height="140" style="margin-top:6px"></canvas>
+    <div class="meta">体重＝青／W/kg＝橙（それぞれの目盛りで表示）。W/kgは、その日以前の最新のFTP÷体重で計算します。過去のTSSは取り込み時点のFTPで計算・保存されているため、CTLは当時のFTP設定で取り込んだ記録の方が正確です。</div>
+  </div>
+
+</section>
+<section class="page" data-page="home">
+  <div class="card" id="listCard">
+    <h2>アクティビティ <span class="meta" id="listCount"></span></h2>
+    <div class="row" style="margin-bottom:8px">
+      <input type="text" id="q" placeholder="検索（ファイル名・日付）" style="width:220px">
+    </div>
+    <div id="listBox"><span class="meta">まだ記録がありません。FITを取り込んでください。</span></div>
+  </div>
+</section>
+<section class="page" data-page="detail">
+  <div class="card" id="detailCard">
+    <div class="row" style="justify-content:space-between">
+      <h2 id="dTitle" style="margin:0">詳細</h2>
+      <span>
+        <button class="sub" id="backBtn">戻る</button>
+        <button class="danger" id="delBtn">この記録を削除</button>
+      </span>
+    </div>
+    <div class="grid" id="dStats" style="margin-top:10px"></div>
+    <div style="margin-top:12px">
+      <div class="row" id="seriesChips"></div>
+      <canvas id="chart" height="170"></canvas>
+      <div class="meta" id="chartTip">グラフに触れる／マウスを合わせると、その時点の値が出ます。</div>
+    </div>
+    <h2 style="margin-top:14px">パワーベスト（この記録）</h2>
+    <div id="dMmp"></div>
+    <h2 style="margin-top:14px">ゾーン分布</h2>
+    <div id="dZones"></div>
+  </div>
+
+</section>
+<section class="page" data-page="settings">
+  <div class="card">
+    <h2>FTP設定</h2>
+    <div class="row">
+      <label>FTP（W） <input type="number" id="ftp" min="50" max="600" step="1"></label>
+      <button class="sub" id="saveFtp">保存</button>
+      <span class="meta">TSS・ゾーン計算に使います。取り込み時点のFTPで各記録に保存されます。</span>
+    </div>
+  </div>
+  <div class="card">
+    <h2>体重・FTPの記録</h2>
+    <div class="row" style="margin-top:4px">
+      <label>日付 <input type="date" id="wDate"></label>
+      <label>体重（kg） <input type="number" id="wKg" step="0.1" min="30" max="200" style="width:80px"></label>
+      <button class="sub" id="wAdd">体重を記録</button>
+    </div>
+    <div class="row" style="margin-top:6px">
+      <label>日付 <input type="date" id="fDate"></label>
+      <label>FTP（W） <input type="number" id="fW" step="1" min="50" max="600" style="width:80px"></label>
+      <button class="sub" id="fAdd">FTPを記録</button>
+    </div>
+    <div class="meta" id="histList" style="margin-top:6px"></div>
+    <div class="meta">履歴は分析ページのW/kg表示に使われます。</div>
+  </div>
+  <div class="card">
+    <h2>バックアップ</h2>
+    <div class="row">
+      <button class="sub" id="exportBtn">バックアップ書き出し（JSON）</button>
+      <button class="sub" id="importJsonBtn">バックアップ読み込み</button>
+      <input type="file" id="jsonFile" accept=".json" class="hidden">
+    </div>
+    <div class="meta" style="margin-top:6px">アクティビティの記録をJSONで書き出し／読み込みします。</div>
+  </div>
+  <div class="card">
+    <h2>データの全消去</h2>
+    <div class="row">
+      <button class="danger" id="wipeBtn">すべてのデータを消去する</button>
+    </div>
+    <div class="meta" style="margin-top:6px">アクティビティ・計画・ワークアウト・設定をすべて消します。取り込み直したいとき用です。元には戻せません。</div>
+  </div>
+</section>
+
+  <div class="meta" style="text-align:center; padding:6px 0 18px">
+    データはこの端末のブラウザ内（IndexedDB）にだけ保存されます。サーバー送信はありません。
+  </div>
+</main>
+<div id="toast"></div>
+
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const FIT_EPOCH = 631065600; // 1989-12-31 UTC
+function toast(msg) { const t = $("toast"); t.textContent = msg; t.classList.add("show"); setTimeout(() => t.classList.remove("show"), 2600); }
+function fmtDur(s) { if (s == null) return "-"; s = Math.round(s); const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), ss = s % 60; return h ? h + ":" + String(m).padStart(2, "0") + ":" + String(ss).padStart(2, "0") : m + ":" + String(ss).padStart(2, "0"); }
+function fmtDate(ts) { const d = new Date(ts * 1000); return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); }
+function fmtDateTime(ts) { const d = new Date(ts * 1000); return fmtDate(ts) + " " + String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0"); }
+function getFtp() { return Number(localStorage.getItem("ridelog.ftp")) || 243; }
+$("ftp").value = getFtp();
+$("saveFtp").onclick = () => { const v = Number($("ftp").value); if (v >= 50 && v <= 600) { localStorage.setItem("ridelog.ftp", v); toast("FTPを " + v + "W に設定しました"); } };
+
+/* ================= FITパーサー（検証済み：ベースタイプは下位5ビットで読む） ================= */
+const BASE_SIZE = { 0:1, 1:1, 2:1, 3:2, 4:2, 5:4, 6:4, 7:1, 8:4, 9:8, 10:1, 11:2, 12:4, 13:1, 14:8, 15:8, 16:8 };
+function parseFit(buf) {
+  const u8 = new Uint8Array(buf), dv = new DataView(buf);
+  if (u8.length < 14 || String.fromCharCode(u8[8], u8[9], u8[10], u8[11]) !== ".FIT") throw new Error("FITファイルではありません");
+  const headerSize = u8[0], dataSize = dv.getUint32(4, true);
+  let pos = headerSize; const end = Math.min(headerSize + dataSize, u8.length - 2);
+  const defs = {}; let lastTs = 0, lastOffset = 0;
+  const records = []; let session = null;
+  function readVal(off, base, little) {
+    switch (base) {
+      case 1: return dv.getInt8(off);
+      case 2: case 10: return dv.getUint8(off);
+      case 3: return little ? dv.getInt16(off, true) : dv.getInt16(off, false);
+      case 4: case 11: return little ? dv.getUint16(off, true) : dv.getUint16(off, false);
+      case 5: return little ? dv.getInt32(off, true) : dv.getInt32(off, false);
+      case 6: case 12: return little ? dv.getUint32(off, true) : dv.getUint32(off, false);
+      case 8: return little ? dv.getFloat32(off, true) : dv.getFloat32(off, false);
+      case 9: return little ? dv.getFloat64(off, true) : dv.getFloat64(off, false);
+      default: return dv.getUint8(off);
+    }
+  }
+  function invalid(v, base) {
+    return (v === 0xFF && (base === 2 || base === 10)) || (v === 0xFFFF && (base === 4 || base === 11)) ||
+      (v === 0xFFFFFFFF && (base === 6 || base === 12)) || (v === 0x7FFF && base === 3) || (v === 0x7FFFFFFF && base === 5);
+  }
+  function readData(def, skipTs) {
+    const msg = {};
+    for (const f of def.fields) {
+      if (!(skipTs && f.num === 253)) {
+        const base = f.type & 0x1F, bsz = BASE_SIZE[base] || 1;
+        if (base !== 7 && f.size >= bsz) { const v = readVal(pos, base, def.endian); if (!invalid(v, base)) msg[f.num] = v; }
+      }
+      pos += f.size;
+    }
+    for (const df of def.devFields) pos += df.size;
+    return msg;
+  }
+  function handle(global, msg) {
+    if (global === 20) {
+      records.push({
+        t: msg._ts != null ? msg._ts : null,
+        power: msg[7] != null ? msg[7] : null,
+        hr: msg[3] != null ? msg[3] : null,
+        cadence: msg[4] != null ? msg[4] : null,
+        distance: msg[5] != null ? msg[5] / 100 : null,
+        speed: msg[6] != null ? msg[6] / 1000 : (msg[73] != null ? msg[73] / 1000 : null),
+        altitude: msg[2] != null ? msg[2] / 5 - 500 : (msg[78] != null ? msg[78] / 5 - 500 : null)
+      });
+    } else if (global === 18) session = msg;
+  }
+  while (pos < end) {
+    const h = u8[pos++];
+    if (h & 0x80) {
+      const local = (h >> 5) & 0x3, off = h & 0x1F;
+      if (off < lastOffset) lastTs += 32;
+      lastOffset = off;
+      const def = defs[local]; if (!def) break;
+      const msg = readData(def, true); msg._ts = (lastTs & ~0x1F) + off + FIT_EPOCH;
+      handle(def.global, msg);
+    } else if (h & 0x40) {
+      const local = h & 0x0F; pos++;
+      const little = u8[pos++] === 0;
+      const global = little ? dv.getUint16(pos, true) : dv.getUint16(pos, false); pos += 2;
+      const nf = u8[pos++]; const fields = [];
+      for (let i = 0; i < nf; i++) { fields.push({ num: u8[pos], size: u8[pos + 1], type: u8[pos + 2] }); pos += 3; }
+      const devFields = [];
+      if (h & 0x20) { const nd = u8[pos++]; for (let i = 0; i < nd; i++) { devFields.push({ size: u8[pos + 1] }); pos += 3; } }
+      defs[local] = { global, endian: little, fields, devFields };
+    } else {
+      const local = h & 0x0F; const def = defs[local]; if (!def) break;
+      const msg = readData(def, false);
+      if (msg[253] != null) { lastTs = msg[253]; lastOffset = lastTs & 0x1F; msg._ts = lastTs + FIT_EPOCH; }
+      handle(def.global, msg);
+    }
+  }
+  return { records, session };
+}
+async function readFileBuf(file) {
+  const buf = await file.arrayBuffer();
+  if (file.name.toLowerCase().endsWith(".gz")) {
+    const stream = new Blob([buf]).stream().pipeThrough(new DecompressionStream("gzip"));
+    return await new Response(stream).arrayBuffer();
+  }
+  return buf;
+}
+</script>
+<script>
+"use strict";
+/* ================= 集計（NP・TSS・MMP・ゾーン） ================= */
+function computeNP(powers) {
+  // powers: 1秒間隔想定のパワー配列（null可）。30秒移動平均の4乗平均の4乗根
+  if (!powers || powers.length < 30) return null;
+  const win = []; let sum = 0; const avgs = [];
+  for (let i = 0; i < powers.length; i++) {
+    const v = powers[i] == null ? 0 : powers[i];
+    win.push(v); sum += v;
+    if (win.length > 30) sum -= win.shift();
+    if (win.length === 30) avgs.push(sum / 30);
+  }
+  if (!avgs.length) return null;
+  const m = avgs.reduce((s, x) => s + Math.pow(x, 4), 0) / avgs.length;
+  return Math.pow(m, 0.25);
+}
+function bestAvgSeries(pts, secs) {
+  // pts: [{t, v}] 時刻ベースの窓で最大平均
+  const p = pts.filter(x => x.v != null && x.t != null);
+  if (p.length < 2) return null;
+  let best = null, sum = 0, left = 0;
+  for (let r = 0; r < p.length; r++) {
+    sum += p[r].v;
+    while (p[r].t - p[left].t > secs) { sum -= p[left].v; left++; }
+    if (p[r].t - p[left].t >= secs - 1) { const a = sum / (r - left + 1); if (best == null || a > best) best = a; }
+  }
+  return best == null ? null : Math.round(best);
+}
+const MMP_WINDOWS = [[5, "5秒"], [30, "30秒"], [60, "1分"], [300, "5分"], [1200, "20分"], [3600, "60分"]];
+const ZONE_BOUNDS = [0.55, 0.75, 0.90, 1.05, 1.20, 1.50];
+const ZONE_NAMES = ["Z1 回復", "Z2 耐久", "Z3 テンポ", "Z4 閾値", "Z5 VO2", "Z6 無酸素", "Z7 神経筋"];
+function summarize(parsed, name, ftp) {
+  const recs = parsed.records, ses = parsed.session || {};
+  if (!recs.length) throw new Error("レコードがありません");
+  const t0 = recs.find(r => r.t != null);
+  const start = t0 ? t0.t : (ses[2] != null ? ses[2] + FIT_EPOCH : null);
+  if (start == null) throw new Error("開始時刻が取れません");
+  const last = recs[recs.length - 1];
+  const dur = ses[7] != null ? ses[7] / 1000 : (last.t != null && t0 ? last.t - t0.t + 1 : recs.length);
+  const distM = ses[9] != null ? ses[9] / 100 : (last.distance != null ? last.distance : null);
+  const powers = recs.map(r => r.power);
+  const npRec = computeNP(powers);
+  const np = npRec != null ? Math.round(npRec) : null; // NPはレコードから自前計算（セッション20は平均パワーなので使わない）
+  const pwVals = powers.filter(v => v != null);
+  const avgPower = ses[20] != null ? ses[20] : (pwVals.length ? Math.round(pwVals.reduce((s, x) => s + x, 0) / pwVals.length) : null);
+  const maxPower = pwVals.length ? Math.max.apply(null, pwVals) : null;
+  const hrs = recs.map(r => r.hr).filter(v => v != null);
+  const cads = recs.map(r => r.cadence).filter(v => v != null);
+  const tss = (np != null && dur) ? Math.round(dur * np * (np / ftp) / (ftp * 3600) * 100 * 10) / 10 : null;
+  const pwPts = recs.map(r => ({ t: r.t, v: r.power }));
+  const mmp = {};
+  for (const [secs, label] of MMP_WINDOWS) mmp[secs] = bestAvgSeries(pwPts, secs);
+  const zoneSecs = [0, 0, 0, 0, 0, 0, 0];
+  recs.forEach((r, i) => {
+    if (r.power == null) return;
+    const ratio = r.power / ftp;
+    let z = 0; while (z < 6 && ratio >= ZONE_BOUNDS[z]) z++;
+    const dt = (i > 0 && r.t != null && recs[i - 1].t != null) ? Math.min(Math.max(r.t - recs[i - 1].t, 0), 10) : 1;
+    zoneSecs[z] += dt;
+  });
+  // 詳細グラフ用に間引いた時系列（最大1500点）
+  const step = Math.max(1, Math.ceil(recs.length / 1500));
+  const series = { step: step, t0: start, power: [], hr: [], cadence: [], speed: [] };
+  for (let i = 0; i < recs.length; i += step) {
+    series.power.push(recs[i].power); series.hr.push(recs[i].hr);
+    series.cadence.push(recs[i].cadence); series.speed.push(recs[i].speed == null ? null : Math.round(recs[i].speed * 10) / 10);
+  }
+  return {
+    id: "a" + start + "_" + Math.round(dur),
+    start: start, date: fmtDate(start), name: name,
+    durSec: Math.round(dur), distM: distM == null ? null : Math.round(distM),
+    np: np == null ? null : Math.round(np), tss: tss, ftpUsed: ftp,
+    avgPower: avgPower, maxPower: maxPower,
+    avgHr: hrs.length ? Math.round(hrs.reduce((s, x) => s + x, 0) / hrs.length) : null,
+    maxHr: hrs.length ? Math.max.apply(null, hrs) : null,
+    avgCad: cads.length ? Math.round(cads.reduce((s, x) => s + x, 0) / cads.length) : null,
+    mmp: mmp, zones: zoneSecs.map(s => Math.round(s)), series: series
+  };
+}
+</script>
+<script>
+"use strict";
+/* ================= IndexedDB ================= */
+let dbPromise = null;
+function openDb() {
+  if (dbPromise) return dbPromise;
+  dbPromise = new Promise((res, rej) => {
+    const rq = indexedDB.open("ridelog", 3);
+    rq.onupgradeneeded = () => {
+      const db = rq.result;
+      if (!db.objectStoreNames.contains("activities")) db.createObjectStore("activities", { keyPath: "id" });
+      if (!db.objectStoreNames.contains("plans")) db.createObjectStore("plans", { keyPath: "date" });
+      if (!db.objectStoreNames.contains("workouts")) db.createObjectStore("workouts", { keyPath: "id" });
+    };
+    rq.onsuccess = () => res(rq.result);
+    rq.onerror = () => rej(rq.error);
+  });
+  return dbPromise;
+}
+async function dbAll() {
+  const db = await openDb();
+  return new Promise((res, rej) => {
+    const rq = db.transaction("activities").objectStore("activities").getAll();
+    rq.onsuccess = () => res(rq.result || []); rq.onerror = () => rej(rq.error);
+  });
+}
+async function dbPut(item) {
+  const db = await openDb();
+  return new Promise((res, rej) => {
+    const rq = db.transaction("activities", "readwrite").objectStore("activities").put(item);
+    rq.onsuccess = () => res(); rq.onerror = () => rej(rq.error);
+  });
+}
+async function dbDel(id) {
+  const db = await openDb();
+  return new Promise((res, rej) => {
+    const rq = db.transaction("activities", "readwrite").objectStore("activities").delete(id);
+    rq.onsuccess = () => res(); rq.onerror = () => rej(rq.error);
+  });
+}
+async function dbHas(id) {
+  const db = await openDb();
+  return new Promise((res, rej) => {
+    const rq = db.transaction("activities").objectStore("activities").getKey(id);
+    rq.onsuccess = () => res(rq.result !== undefined); rq.onerror = () => rej(rq.error);
+  });
+}
+
+/* ================= 取り込み ================= */
+$("pick").onclick = () => $("files").click();
+$("files").onchange = () => { importFiles($("files").files); $("files").value = ""; };
+const drop = $("drop");
+["dragover", "dragenter"].forEach(ev => drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.add("over"); }));
+["dragleave", "drop"].forEach(ev => drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.remove("over"); }));
+drop.addEventListener("drop", e => importFiles(e.dataTransfer.files));
+async function importFiles(fileList) {
+  const files = Array.from(fileList || []).filter(f => /\.fit(\.gz)?$/i.test(f.name));
+  if (!files.length) { toast("FITファイルがありませんでした"); return; }
+  const ftp = getFtp();
+  $("prog").classList.remove("hidden");
+  let added = 0, skipped = 0, failed = 0; const errs = [];
+  for (let i = 0; i < files.length; i++) {
+    $("progBar").value = Math.round(i / files.length * 100);
+    $("progText").textContent = (i + 1) + " / " + files.length + " 件目: " + files[i].name;
+    await new Promise(r => setTimeout(r, 0)); // 画面更新のため譲る
+    try {
+      const buf = await readFileBuf(files[i]);
+      const parsed = parseFit(buf);
+      const item = summarize(parsed, files[i].name, ftp);
+      if (await dbHas(item.id)) { skipped++; continue; }
+      await dbPut(item); added++;
+    } catch (e) { failed++; if (errs.length < 5) errs.push(files[i].name + ": " + e.message); }
+  }
+  $("progBar").value = 100;
+  $("progText").textContent = "完了";
+  $("importResult").textContent = "追加 " + added + "件 / 重複スキップ " + skipped + "件 / 失敗 " + failed + "件" + (errs.length ? "\n失敗例: " + errs.join(" / ") : "");
+  toast("取り込み完了：追加 " + added + "件");
+  renderList();
+}
+
+/* ================= 一覧 ================= */
+let currentId = null;
+async function renderList() {
+  const all = (await dbAll()).sort((a, b) => b.start - a.start);
+  const q = $("q").value.trim().toLowerCase();
+  const items = q ? all.filter(a => (a.name + " " + a.date).toLowerCase().includes(q)) : all;
+  $("listCount").textContent = "（全" + all.length + "件" + (q ? "、表示" + items.length + "件" : "") + "）";
+  if (!items.length) { $("listBox").innerHTML = "<span class='meta'>" + (all.length ? "検索に一致する記録がありません。" : "まだ記録がありません。FITを取り込んでください。") + "</span>"; return; }
+  let html = "<table><tr><th>日付</th><th>時間</th><th>距離</th><th>NP</th><th>TSS</th><th>平均心拍</th></tr>";
+  for (const a of items) {
+    html += "<tr class='act' data-id='" + a.id + "'><td>" + a.date + "<br><span class='meta'>" + escapeHtml(a.name) + "</span></td>" +
+      "<td>" + fmtDur(a.durSec) + "</td><td>" + (a.distM != null ? (a.distM / 1000).toFixed(1) + "km" : "-") + "</td>" +
+      "<td>" + (a.np != null ? a.np + "W" : "-") + "</td><td>" + (a.tss != null ? a.tss : "-") + "</td>" +
+      "<td>" + (a.avgHr != null ? a.avgHr : "-") + "</td></tr>";
+  }
+  $("listBox").innerHTML = html + "</table>";
+  $("listBox").querySelectorAll("tr.act").forEach(tr => tr.onclick = () => showDetail(tr.dataset.id));
+}
+function escapeHtml(s) { return String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c])); }
+const _renderListOrig = renderList;
+renderList = async function () { await _renderListOrig(); if (window.renderAnalysis) window.renderAnalysis(); };
+$("q").oninput = renderList;
+
+/* ================= 詳細 ================= */
+let detailItem = null, seriesSel = { power: true, hr: true, cadence: false };
+async function showDetail(id) {
+  const all = await dbAll();
+  detailItem = all.find(a => a.id === id);
+  if (!detailItem) return;
+  currentId = id;
+  const a = detailItem;
+  $("dTitle").textContent = a.date + " の記録";
+  const stats = [
+    ["時間", fmtDur(a.durSec)], ["距離", a.distM != null ? (a.distM / 1000).toFixed(2) + "km" : "-"],
+    ["NP", a.np != null ? a.np + "W" : "-"], ["TSS", a.tss != null ? a.tss + "（FTP " + a.ftpUsed + "W）" : "-"],
+    ["平均パワー", a.avgPower != null ? a.avgPower + "W" : "-"], ["最大パワー", a.maxPower != null ? a.maxPower + "W" : "-"],
+    ["平均心拍", a.avgHr != null ? a.avgHr + "bpm" : "-"], ["最大心拍", a.maxHr != null ? a.maxHr + "bpm" : "-"],
+    ["平均ケイデンス", a.avgCad != null ? a.avgCad + "rpm" : "-"], ["開始", fmtDateTime(a.start)]
+  ];
+  $("dStats").innerHTML = stats.map(([k, v]) => "<div class='stat'><div class='k'>" + k + "</div><div class='v'>" + v + "</div></div>").join("");
+  $("seriesChips").innerHTML = [["power", "パワー (W)", "#3c6e1f"], ["hr", "心拍 (bpm)", "#c62828"], ["cadence", "ケイデンス (rpm)", "#6a4fc3"]]
+    .map(([k, label]) => "<span class='chip" + (seriesSel[k] ? " on" : "") + "' data-k='" + k + "'>" + label + "</span>").join("");
+  $("seriesChips").querySelectorAll(".chip").forEach(ch => ch.onclick = () => { seriesSel[ch.dataset.k] = !seriesSel[ch.dataset.k]; showDetail(currentId); });
+  $("dMmp").innerHTML = "<table><tr><th>区間</th><th>最大平均パワー</th></tr>" +
+    MMP_WINDOWS.map(([s, label]) => "<tr><td>" + label + "</td><td>" + (a.mmp[s] != null ? a.mmp[s] + "W" : "-") + "</td></tr>").join("") + "</table>";
+  const zTotal = a.zones.reduce((s, x) => s + x, 0) || 1;
+  $("dZones").innerHTML = ZONE_NAMES.map((n, i) => {
+    const pct = Math.round(a.zones[i] / zTotal * 1000) / 10;
+    return "<div class='bar-row'><span class='nm'>" + n + "</span><span class='bar-track'><span class='bar-fill' style='display:block;width:" + pct + "%'></span></span><span>" + pct + "%</span></div>";
+  }).join("");
+  showPage("detail");
+  drawChart(a);
+}
+$("backBtn").onclick = () => { showPage(lastPage); renderList(); };
+$("delBtn").onclick = async () => {
+  if (!currentId) return;
+  if (!confirm("この記録を削除しますか？")) return;
+  await dbDel(currentId); currentId = null;
+  showPage(lastPage);
+  toast("削除しました"); renderList();
+};
+function drawChart(a) {
+  const c = $("chart"); const dpr = window.devicePixelRatio || 1;
+  const w = c.clientWidth || 600, h = 170;
+  c.width = w * dpr; c.height = h * dpr;
+  const ctx = c.getContext("2d"); ctx.scale(dpr, dpr);
+  ctx.clearRect(0, 0, w, h);
+  const s = a.series; if (!s) return;
+  const conf = [["power", "#3c6e1f"], ["hr", "#c62828"], ["cadence", "#6a4fc3"]];
+  for (const [key, color] of conf) {
+    if (!seriesSel[key]) continue;
+    const vals = s[key].filter(v => v != null);
+    if (!vals.length) continue;
+    const max = Math.max.apply(null, vals) * 1.1 || 1;
+    ctx.beginPath(); let started = false;
+    s[key].forEach((v, i) => {
+      if (v == null) { started = false; return; }
+      const px = i / (s[key].length - 1) * w, py = h - (v / max) * (h - 10) - 5;
+      started ? ctx.lineTo(px, py) : ctx.moveTo(px, py); started = true;
+    });
+    ctx.strokeStyle = color; ctx.lineWidth = 1.3; ctx.stroke();
+  }
+  const tip = $("chartTip");
+  const showTip = clientX => {
+    const rect = c.getBoundingClientRect();
+    const ratio = (clientX - rect.left) / rect.width;
+    const idx = Math.max(0, Math.min(s.power.length - 1, Math.round(ratio * (s.power.length - 1))));
+    const tSec = idx * s.step;
+    const parts = ["時刻 +" + fmtDur(tSec)];
+    if (s.power[idx] != null) parts.push("パワー " + s.power[idx] + "W");
+    if (s.hr[idx] != null) parts.push("心拍 " + s.hr[idx] + "bpm");
+    if (s.cadence[idx] != null) parts.push("ケイデンス " + s.cadence[idx] + "rpm");
+    if (s.speed[idx] != null) parts.push("速度 " + (s.speed[idx] * 3.6).toFixed(1) + "km/h");
+    tip.textContent = parts.join(" / ");
+  };
+  c.onmousemove = e => showTip(e.clientX);
+  c.ontouchstart = e => { if (e.touches.length) showTip(e.touches[0].clientX); };
+  c.ontouchmove = e => { if (e.touches.length) showTip(e.touches[0].clientX); };
+}
+
+/* ================= バックアップ ================= */
+$("exportBtn").onclick = async () => {
+  const all = await dbAll();
+  const blob = new Blob([JSON.stringify({ app: "ridelog", version: 1, exportedAt: new Date().toISOString(), activities: all }, null, 1)], { type: "application/json" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob); a.download = "ridelog_backup.json"; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+  toast(all.length + "件を書き出しました");
+};
+$("importJsonBtn").onclick = () => $("jsonFile").click();
+$("jsonFile").onchange = async () => {
+  const f = $("jsonFile").files[0]; $("jsonFile").value = "";
+  if (!f) return;
+  try {
+    const data = JSON.parse(await f.text());
+    if (!data || !Array.isArray(data.activities)) throw new Error("形式が違います");
+    let added = 0;
+    for (const item of data.activities) { if (!(await dbHas(item.id))) { await dbPut(item); added++; } }
+    toast("バックアップから " + added + "件を追加しました");
+    renderList();
+  } catch (e) { toast("読み込み失敗: " + e.message); }
+};
+
+/* ================= 分析（CTL/ATL/TSB・週次・ベスト・体重/FTP） ================= */
+let aPeriodDays = 365;
+function computeFitness(daily, firstDate, todayStr) {
+  // daily: { 'YYYY-MM-DD': tss }、TSBはその日の開始時点（前日終了時）のCTL−ATL
+  const out = [];
+  let ctl = 0, atl = 0;
+  let d = new Date(firstDate + "T00:00:00");
+  const end = new Date(todayStr + "T00:00:00");
+  const kc = 1 - Math.exp(-1 / 42), ka = 1 - Math.exp(-1 / 7);
+  while (d <= end) {
+    const ds = fmtDate(Math.floor(d.getTime() / 1000));
+    const tsb = ctl - atl;
+    const load = daily[ds] || 0;
+    ctl = ctl + (load - ctl) * kc;
+    atl = atl + (load - atl) * ka;
+    out.push({ date: ds, ctl: ctl, atl: atl, tsb: tsb, load: load });
+    d.setDate(d.getDate() + 1);
+  }
+  return out;
+}
+function getHist(key) { try { return JSON.parse(localStorage.getItem(key)) || []; } catch (e) { return []; } }
+function setHist(key, arr) { localStorage.setItem(key, JSON.stringify(arr)); }
+function ftpAt(dateStr) {
+  const hist = getHist("ridelog.ftpHistory").filter(h => h.date <= dateStr).sort((a, b) => a.date < b.date ? -1 : 1);
+  return hist.length ? hist[hist.length - 1].ftp : getFtp();
+}
+window.renderAnalysis = async function () {
+  const all = await dbAll();
+  const todayStr = fmtDate(Math.floor(Date.now() / 1000));
+  if (!all.length) {
+    $("aBig").innerHTML = "<span class='meta'>記録を取り込むとCTL／ATL／TSBが出ます。</span>";
+    $("aWeekly").innerHTML = ""; $("aMmp").innerHTML = ""; $("aPhys").innerHTML = "";
+    renderHistList(); return;
+  }
+  const daily = {};
+  for (const a of all) if (a.tss != null) daily[a.date] = (daily[a.date] || 0) + a.tss;
+  const firstDate = all.map(a => a.date).sort()[0];
+  const series = computeFitness(daily, firstDate, todayStr);
+  const last = series[series.length - 1];
+  const prev = series.length > 1 ? series[series.length - 2] : last;
+  const big = [
+    ["CTL（Fitness）", Math.round(last.ctl)], ["ATL（Fatigue）", Math.round(last.atl)],
+    ["TSB（Form）", Math.round(last.tsb)], ["今日の負荷", Math.round(last.load)]
+  ];
+  $("aBig").innerHTML = big.map(([k, v]) => "<div class='stat'><div class='k'>" + k + "</div><div class='v'>" + v + "</div></div>").join("") +
+    "<div class='meta' style='grid-column:1/-1'>昨日時点: CTL " + Math.round(prev.ctl) + " / ATL " + Math.round(prev.atl) + "（TSBはこの差です）</div>";
+  drawFitnessChart(series);
+  // 週次サマリ（月曜始まり、直近8週）
+  const weeks = {};
+  for (const a of all) {
+    const d = new Date(a.date + "T00:00:00");
+    const dow = (d.getDay() + 6) % 7; d.setDate(d.getDate() - dow);
+    const wk = fmtDate(Math.floor(d.getTime() / 1000));
+    if (!weeks[wk]) weeks[wk] = { n: 0, dur: 0, dist: 0, tss: 0 };
+    weeks[wk].n++; weeks[wk].dur += a.durSec || 0; weeks[wk].dist += a.distM || 0; weeks[wk].tss += a.tss || 0;
+  }
+  const wkKeys = Object.keys(weeks).sort().slice(-8).reverse();
+  $("aWeekly").innerHTML = "<table><tr><th>週（月曜〜）</th><th>回数</th><th>時間</th><th>距離</th><th>TSS</th></tr>" +
+    wkKeys.map(k => { const w = weeks[k]; return "<tr><td>" + k + "</td><td>" + w.n + "</td><td>" + fmtDur(w.dur) + "</td><td>" + (w.dist / 1000).toFixed(1) + "km</td><td>" + Math.round(w.tss) + "</td></tr>"; }).join("") + "</table>";
+  // パワーベスト（全期間）
+  const best = {};
+  for (const a of all) for (const [secs] of MMP_WINDOWS) {
+    const v = a.mmp ? a.mmp[secs] : null;
+    if (v != null && (best[secs] == null || v > best[secs].v)) best[secs] = { v: v, date: a.date };
+  }
+  $("aMmp").innerHTML = "<table><tr><th>区間</th><th>最大平均パワー</th><th>達成日</th></tr>" +
+    MMP_WINDOWS.map(([s, label]) => "<tr><td>" + label + "</td><td>" + (best[s] ? best[s].v + "W" : "-") + "</td><td>" + (best[s] ? best[s].date : "-") + "</td></tr>").join("") + "</table>";
+  drawMmpChart(best);
+  renderPhys(all, todayStr);
+};
+function drawLineChart(canvas, seriesList, days) {
+  const c = canvas; if (!c || !c.clientWidth) return;
+  const dpr = window.devicePixelRatio || 1;
+  const w = c.clientWidth, h = Number(c.getAttribute("height")) || 160;
+  c.width = w * dpr; c.height = h * dpr;
+  const ctx = c.getContext("2d"); ctx.scale(dpr, dpr);
+  ctx.clearRect(0, 0, w, h);
+  const n = days > 0 ? Math.min(days, seriesList[0].values.length) : seriesList[0].values.length;
+  const sliced = seriesList.map(s => ({ color: s.color, values: s.values.slice(-n) }));
+  let max = 0, min = 0;
+  for (const s of sliced) for (const v of s.values) { if (v > max) max = v; if (v < min) min = v; }
+  max = max * 1.1 || 1; min = min * 1.1;
+  ctx.strokeStyle = "#ddd"; ctx.beginPath(); ctx.moveTo(0, h - (0 - min) / (max - min) * h); ctx.lineTo(w, h - (0 - min) / (max - min) * h); ctx.stroke();
+  for (const s of sliced) {
+    ctx.beginPath(); let started = false;
+    s.values.forEach((v, i) => {
+      const px = n <= 1 ? 0 : i / (n - 1) * w, py = h - (v - min) / (max - min) * h;
+      started ? ctx.lineTo(px, py) : ctx.moveTo(px, py); started = true;
+    });
+    ctx.strokeStyle = s.color; ctx.lineWidth = 1.4; ctx.stroke();
+  }
+}
+function drawFitnessChart(series) {
+  drawLineChart($("aChart"), [
+    { color: "#3c6e1f", values: series.map(d => d.ctl) },
+    { color: "#c62828", values: series.map(d => d.atl) },
+    { color: "#888", values: series.map(d => d.tsb) }
+  ], aPeriodDays);
+}
+$("aPeriod").querySelectorAll(".chip").forEach(ch => ch.onclick = () => {
+  aPeriodDays = Number(ch.dataset.p);
+  $("aPeriod").querySelectorAll(".chip").forEach(x => x.classList.toggle("on", x === ch));
+  window.renderAnalysis();
+});
+function drawMmpChart(best) {
+  const c = $("aMmpChart"); if (!c || !c.clientWidth) return;
+  const pts = MMP_WINDOWS.map(([s]) => best[s] ? { s: s, v: best[s].v } : null).filter(Boolean);
+  if (pts.length < 2) { c.style.display = "none"; return; }
+  c.style.display = "block";
+  const dpr = window.devicePixelRatio || 1;
+  const w = c.clientWidth, h = 150;
+  c.width = w * dpr; c.height = h * dpr;
+  const ctx = c.getContext("2d"); ctx.scale(dpr, dpr);
+  const maxV = Math.max.apply(null, pts.map(p => p.v)) * 1.1;
+  const lx = s => Math.log(s);
+  const x0 = lx(pts[0].s), x1 = lx(pts[pts.length - 1].s);
+  ctx.beginPath();
+  pts.forEach((p, i) => {
+    const px = (lx(p.s) - x0) / (x1 - x0) * (w - 20) + 10, py = h - (p.v / maxV) * (h - 16) - 6;
+    i ? ctx.lineTo(px, py) : ctx.moveTo(px, py);
+  });
+  ctx.strokeStyle = "#3c6e1f"; ctx.lineWidth = 1.6; ctx.stroke();
+  ctx.fillStyle = "#666"; ctx.font = "11px sans-serif";
+  pts.forEach(p => {
+    const px = (lx(p.s) - x0) / (x1 - x0) * (w - 20) + 10, py = h - (p.v / maxV) * (h - 16) - 6;
+    ctx.beginPath(); ctx.arc(px, py, 3, 0, 7); ctx.fillStyle = "#3c6e1f"; ctx.fill(); ctx.fillStyle = "#666";
+    ctx.fillText(p.v + "W", Math.min(px - 8, w - 40), py - 7);
+  });
+}
+function renderPhys(all, todayStr) {
+  const weights = getHist("ridelog.weightHistory").sort((a, b) => a.date < b.date ? -1 : 1);
+  const ftps = getHist("ridelog.ftpHistory").sort((a, b) => a.date < b.date ? -1 : 1);
+  const lastW = weights.length ? weights[weights.length - 1] : null;
+  const curFtp = ftps.length ? ftps[ftps.length - 1].ftp : getFtp();
+  const wkg = lastW ? Math.round(curFtp / lastW.kg * 100) / 100 : null;
+  $("aPhys").innerHTML = [
+    ["現在のFTP", curFtp + "W" + (ftps.length ? "（" + ftps[ftps.length - 1].date + "〜）" : "（設定値）")],
+    ["最新の体重", lastW ? lastW.kg + "kg（" + lastW.date + "）" : "未記録"],
+    ["W/kg", wkg != null ? wkg : "-"]
+  ].map(([k, v]) => "<div class='stat'><div class='k'>" + k + "</div><div class='v' style='font-size:16px'>" + v + "</div></div>").join("");
+  renderHistList();
+  // 体重とW/kgの推移（体重記録のある日だけ）
+  if (weights.length >= 1) {
+    const pts = weights.map(w => ({ date: w.date, kg: w.kg, wkg: Math.round(ftpAt(w.date) / w.kg * 100) / 100 }));
+    drawPhysChart(pts);
+  }
+}
+function drawPhysChart(pts) {
+  const c = $("aPhysChart"); if (!c || !c.clientWidth) return;
+  const dpr = window.devicePixelRatio || 1;
+  const w = c.clientWidth, h = 140;
+  c.width = w * dpr; c.height = h * dpr;
+  const ctx = c.getContext("2d"); ctx.scale(dpr, dpr);
+  function line(get, color) {
+    const vals = pts.map(get);
+    let min = Math.min.apply(null, vals), max = Math.max.apply(null, vals);
+    if (max - min < 0.001) { max += 0.5; min -= 0.5; }
+    const pad = (max - min) * 0.15; max += pad; min -= pad;
+    ctx.beginPath();
+    pts.forEach((p, i) => {
+      const px = pts.length <= 1 ? w / 2 : i / (pts.length - 1) * w;
+      const py = h - (get(p) - min) / (max - min) * h;
+      i ? ctx.lineTo(px, py) : ctx.moveTo(px, py);
+    });
+    ctx.strokeStyle = color; ctx.lineWidth = 1.5; ctx.stroke();
+  }
+  line(p => p.kg, "#1565c0");
+  line(p => p.wkg, "#ef6c00");
+}
+function renderHistList() {
+  const w = getHist("ridelog.weightHistory").sort((a, b) => a.date < b.date ? 1 : -1).slice(0, 5);
+  const f = getHist("ridelog.ftpHistory").sort((a, b) => a.date < b.date ? 1 : -1).slice(0, 5);
+  const parts = [];
+  if (w.length) parts.push("体重: " + w.map(x => x.date + " " + x.kg + "kg").join(" / "));
+  if (f.length) parts.push("FTP: " + f.map(x => x.date + " " + x.ftp + "W").join(" / "));
+  $("histList").textContent = parts.join("\n");
+}
+$("wAdd").onclick = () => {
+  const d = $("wDate").value, kg = Number($("wKg").value);
+  if (!d || !(kg >= 30 && kg <= 200)) { toast("日付と体重を入れてください"); return; }
+  const hist = getHist("ridelog.weightHistory").filter(h => h.date !== d);
+  hist.push({ date: d, kg: kg }); setHist("ridelog.weightHistory", hist);
+  toast("体重を記録しました"); window.renderAnalysis();
+};
+$("fAdd").onclick = () => {
+  const d = $("fDate").value, v = Number($("fW").value);
+  if (!d || !(v >= 50 && v <= 600)) { toast("日付とFTPを入れてください"); return; }
+  const hist = getHist("ridelog.ftpHistory").filter(h => h.date !== d);
+  hist.push({ date: d, ftp: v }); setHist("ridelog.ftpHistory", hist);
+  localStorage.setItem("ridelog.ftp", v); $("ftp").value = v;
+  toast("FTPを記録しました"); window.renderAnalysis();
+};
+(function initPhysDates() {
+  const today = fmtDate(Math.floor(Date.now() / 1000));
+  $("wDate").value = today; $("fDate").value = today;
+})();
+
+/* ================= 計画カレンダー ================= */
+async function dbPlansAll() {
+  const db = await openDb();
+  return new Promise((res, rej) => {
+    const rq = db.transaction("plans").objectStore("plans").getAll();
+    rq.onsuccess = () => res(rq.result || []); rq.onerror = () => rej(rq.error);
+  });
+}
+async function dbPlanPut(plan) {
+  const db = await openDb();
+  return new Promise((res, rej) => {
+    const rq = db.transaction("plans", "readwrite").objectStore("plans").put(plan);
+    rq.onsuccess = () => res(); rq.onerror = () => rej(rq.error);
+  });
+}
+async function dbPlanDel(date) {
+  const db = await openDb();
+  return new Promise((res, rej) => {
+    const rq = db.transaction("plans", "readwrite").objectStore("plans").delete(date);
+    rq.onsuccess = () => res(); rq.onerror = () => rej(rq.error);
+  });
+}
+const ZONE_PCT = { Z1: 45, Z2: 65, Z3: 83, Z4: 98, Z5: 113, Z6: 135, Z7: 160 };
+function parseDur(tok) {
+  let sec = 0, m;
+  const re = /(\d+(?:\.\d+)?)\s*(hr|h|mins|min|m|secs|sec|s)/gi;
+  let rest = tok;
+  while ((m = re.exec(tok))) {
+    const v = parseFloat(m[1]), u = m[2].toLowerCase();
+    sec += (u === "h" || u === "hr") ? v * 3600 : (u === "m" || u === "min" || u === "mins") ? v * 60 : v;
+    rest = rest.replace(m[0], "");
+  }
+  if (rest.trim()) return null;
+  return sec > 0 ? sec : null;
+}
+function parsePowerRange(tok, ftp) {
+  // 「50-70%」「150-200W」「Z1-Z2」のような範囲（ランプ）にも対応する
+  tok = tok.trim();
+  let m = tok.match(/^(\d+(?:\.\d+)?)\s*-\s*(\d+(?:\.\d+)?)\s*%$/);
+  if (m) return { from: Math.round(ftp * parseFloat(m[1]) / 100), to: Math.round(ftp * parseFloat(m[2]) / 100) };
+  m = tok.match(/^(\d+(?:\.\d+)?)\s*-\s*(\d+(?:\.\d+)?)\s*W$/i);
+  if (m) return { from: Math.round(parseFloat(m[1])), to: Math.round(parseFloat(m[2])) };
+  m = tok.match(/^(Z\d)\s*-\s*(Z\d)$/i);
+  if (m && ZONE_PCT[m[1].toUpperCase()] != null && ZONE_PCT[m[2].toUpperCase()] != null)
+    return { from: Math.round(ftp * ZONE_PCT[m[1].toUpperCase()] / 100), to: Math.round(ftp * ZONE_PCT[m[2].toUpperCase()] / 100) };
+  const single = parsePower(tok, ftp);
+  return single == null ? null : { watts: Math.round(single) };
+}
+function parseSegment(seg, ftp) {
+  // 先頭の時間部分（数値＋単位の並び）と、残りのパワー部分に分ける
+  const m = seg.match(/^((?:\d+(?:\.\d+)?\s*(?:hr|h|mins|min|m|secs|sec|s)\s*)+)(.+)$/i);
+  if (!m) return null;
+  const sec = parseDur(m[1]);
+  if (sec == null) return null;
+  const pw = parsePowerRange(m[2].replace(/\s+/g, ""), ftp);
+  if (pw == null) return null;
+  return Object.assign({ sec: sec }, pw);
+}
+function parsePower(tok, ftp) {
+  tok = tok.trim().toUpperCase();
+  if (ZONE_PCT[tok] != null) return ftp * ZONE_PCT[tok] / 100;
+  let m = tok.match(/^(\d+(?:\.\d+)?)%$/); if (m) return ftp * parseFloat(m[1]) / 100;
+  m = tok.match(/^(\d+(?:\.\d+)?)W$/); if (m) return parseFloat(m[1]);
+  m = tok.match(/^(\d+(?:\.\d+)?)$/); if (m) return ftp * parseFloat(m[1]) / 100;
+  return null;
+}
+function parsePrescription(text, ftp) {
+  // 戻り値: { steps: [{sec, watts}], errors: [行番号...] } stepsは繰り返し展開済み
+  const steps = [], errors = [];
+  const lines = String(text || "").split(/\r?\n/);
+  lines.forEach((raw, idx) => {
+    const line = raw.trim();
+    if (!line || line.startsWith("#")) return;
+    let repeat = 1, body = line;
+    const rm = line.match(/^(\d+)\s*x\s+(.+)$/i);
+    if (rm) { repeat = Number(rm[1]); body = rm[2]; }
+    const segs = body.split("/").map(s => s.trim()).filter(Boolean);
+    const parsed = [];
+    for (const seg of segs) {
+      const p = parseSegment(seg, ftp);
+      if (p == null) { errors.push(idx + 1); return; }
+      parsed.push(p);
+    }
+    for (let r = 0; r < repeat; r++) for (const p of parsed) steps.push(Object.assign({}, p));
+  });
+  return { steps: steps, errors: errors };
+}
+function planTotals(steps, ftp) {
+  const dur = steps.reduce((s, x) => s + x.sec, 0);
+  if (!dur) return { dur: 0, np: null, tss: null };
+  const powers = [];
+  for (const st of steps) for (let i = 0; i < st.sec && powers.length < 21600; i++)
+    powers.push(st.from != null ? st.from + (st.to - st.from) * (i + 0.5) / st.sec : st.watts);
+  const np = computeNP(powers);
+  const tss = np != null ? Math.round(dur * np * (np / ftp) / (ftp * 3600) * 100 * 10) / 10 : null;
+  return { dur: dur, np: np == null ? null : Math.round(np), tss: tss };
+}
+function drawProfile(steps, ftp, canvas) {
+  const c = canvas || $("woChart"); if (!c || !c.clientWidth) return;
+  const dpr = window.devicePixelRatio || 1;
+  const w = c.clientWidth, h = 110;
+  c.width = w * dpr; c.height = h * dpr;
+  const ctx = c.getContext("2d"); ctx.scale(dpr, dpr);
+  ctx.clearRect(0, 0, w, h);
+  const total = steps.reduce((s, x) => s + x.sec, 0);
+  if (!total) return;
+  const stepMax = st => st.from != null ? Math.max(st.from, st.to) : st.watts;
+  const maxW = Math.max(ftp * 1.3, Math.max.apply(null, steps.map(stepMax)) * 1.05);
+  const colorFor = ratio => ratio < 0.75 ? "#9db98a" : ratio < 0.90 ? "#7ba05b" : ratio < 1.05 ? "#e0a800" : ratio < 1.20 ? "#d96c00" : "#c62828";
+  let x = 0;
+  for (const st of steps) {
+    const sw = st.sec / total * w;
+    if (st.from != null) {
+      const y1 = h - st.from / maxW * (h - 12), y2 = h - st.to / maxW * (h - 12);
+      ctx.fillStyle = colorFor((st.from + st.to) / 2 / ftp);
+      ctx.beginPath();
+      ctx.moveTo(x, h); ctx.lineTo(x, y1); ctx.lineTo(x + sw, y2); ctx.lineTo(x + sw, h); ctx.closePath(); ctx.fill();
+    } else {
+      const sh = st.watts / maxW * (h - 12);
+      ctx.fillStyle = colorFor(st.watts / ftp);
+      ctx.fillRect(x, h - sh, Math.max(sw - 0.5, 0.5), sh);
+    }
+    x += sw;
+  }
+  ctx.fillStyle = "#666"; ctx.font = "11px sans-serif";
+  ctx.fillText("合計 " + fmtDur(total), 4, 12);
+}
+function xmlEsc(s) { return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;"); }
+function buildZwo(title, steps, ftp) {
+  // ランプは Ramp 要素で、PowerLow＝開始値・PowerHigh＝終了値として書き出す。
+  // TrainerDay は Cooldown 要素でも PowerLow を開始値として読むため、Cooldown は使わない
+  // （v0.4で Cooldown の終了値を PowerLow に入れたところ、上昇ランプとして取り込まれた）。
+  const parts = [];
+  for (const st of steps) {
+    if (st.from != null) {
+      parts.push('    <Ramp Duration="' + st.sec + '" PowerLow="' + (st.from / ftp).toFixed(3) + '" PowerHigh="' + (st.to / ftp).toFixed(3) + '"/>');
+    } else {
+      parts.push('    <SteadyState Duration="' + st.sec + '" Power="' + (st.watts / ftp).toFixed(3) + '"/>');
+    }
+  }
+  return '<?xml version="1.0" encoding="UTF-8"?>\n<workout_file>\n  <author>RideLog</author>\n  <name>' + xmlEsc(title || "RideLog Workout") + '</name>\n  <description>Created by RideLog</description>\n  <sportType>bike</sportType>\n  <workout>\n' + parts.join("\n") + '\n  </workout>\n</workout_file>\n';
+}
+/* --- 週表示 --- */
+let weekStart = (() => { const d = new Date(); const dow = (d.getDay() + 6) % 7; d.setDate(d.getDate() - dow); d.setHours(0, 0, 0, 0); return d; })();
+let editDate = null;
+async function renderWeek() {
+  const plans = await dbPlansAll();
+  const acts = await dbAll();
+  const planMap = {}; plans.forEach(p => planMap[p.date] = p);
+  const actMap = {};
+  acts.forEach(a => { if (!actMap[a.date]) actMap[a.date] = { n: 0, tss: 0 }; actMap[a.date].n++; actMap[a.date].tss += a.tss || 0; });
+  const end = new Date(weekStart); end.setDate(end.getDate() + 6);
+  $("weekLabel").textContent = fmtDate(Math.floor(weekStart.getTime() / 1000)) + " 〜 " + fmtDate(Math.floor(end.getTime() / 1000));
+  const names = ["月", "火", "水", "木", "金", "土", "日"];
+  let html = "", wkPlanTss = 0, wkActTss = 0;
+  for (let i = 0; i < 7; i++) {
+    const d = new Date(weekStart); d.setDate(d.getDate() + i);
+    const ds = fmtDate(Math.floor(d.getTime() / 1000));
+    const p = planMap[ds], a = actMap[ds];
+    const isToday = ds === fmtDate(Math.floor(Date.now() / 1000));
+    let inner = "<b>" + (d.getMonth() + 1) + "/" + d.getDate() + "（" + names[i] + "）</b>";
+    if (p) {
+      const tot = planTotals(p.steps || [], getFtp());
+      wkPlanTss += tot.tss || 0;
+      inner += "<div style='font-size:12px; margin-top:4px'>" + escapeHtml(p.title || "計画") + "<br><span class='meta'>" + fmtDur(tot.dur) + " / 推定TSS " + (tot.tss != null ? tot.tss : "-") + "</span></div>";
+    }
+    if (a) { wkActTss += a.tss; inner += "<div style='font-size:12px; color:var(--green); margin-top:4px'>✓ 実績TSS " + Math.round(a.tss) + "（" + a.n + "件）</div>"; }
+    html += "<div data-date='" + ds + "' style='border:1px solid " + (isToday ? "var(--green)" : "var(--line)") + "; border-radius:6px; padding:7px; min-height:86px; cursor:pointer; background:" + (isToday ? "#f2f7ea" : "#fff") + "'>" + inner + "</div>";
+  }
+  html += "<div class='meta' style='grid-column:1/-1'>週合計：計画TSS " + Math.round(wkPlanTss) + " / 実績TSS " + Math.round(wkActTss) + "</div>";
+  $("weekGrid").innerHTML = html;
+  $("weekGrid").querySelectorAll("[data-date]").forEach(el => el.onclick = () => openPlanEditor(el.dataset.date));
+}
+$("prevWeek").onclick = () => { weekStart.setDate(weekStart.getDate() - 7); renderWeek(); };
+$("nextWeek").onclick = () => { weekStart.setDate(weekStart.getDate() + 7); renderWeek(); };
+$("thisWeek").onclick = () => { const d = new Date(); const dow = (d.getDay() + 6) % 7; d.setDate(d.getDate() - dow); d.setHours(0, 0, 0, 0); weekStart = d; renderWeek(); };
+/* --- ワークアウト（作成・保管・ZWO取り込み） --- */
+async function dbWorkoutsAll() {
+  const db = await openDb();
+  return new Promise((res, rej) => {
+    const rq = db.transaction("workouts").objectStore("workouts").getAll();
+    rq.onsuccess = () => res((rq.result || []).sort((a, b) => (a.name || "") < (b.name || "") ? -1 : 1)); rq.onerror = () => rej(rq.error);
+  });
+}
+async function dbWorkoutPut(w) {
+  const db = await openDb();
+  return new Promise((res, rej) => {
+    const rq = db.transaction("workouts", "readwrite").objectStore("workouts").put(w);
+    rq.onsuccess = () => res(); rq.onerror = () => rej(rq.error);
+  });
+}
+async function dbWorkoutDel(id) {
+  const db = await openDb();
+  return new Promise((res, rej) => {
+    const rq = db.transaction("workouts", "readwrite").objectStore("workouts").delete(id);
+    rq.onsuccess = () => res(); rq.onerror = () => rej(rq.error);
+  });
+}
+function fmtDurText(sec) {
+  sec = Math.round(sec);
+  const h = Math.floor(sec / 3600), m = Math.floor(sec % 3600 / 60), s = sec % 60;
+  if (h && m && s) return h + "h" + m + "m" + s + "s";
+  if (h && m) return h + "h" + m + "m";
+  if (h) return h + "h";
+  if (m && s) return m + "m" + s + "s";
+  if (m) return m + "m";
+  return s + "s";
+}
+function pctText(watts, ftp) {
+  const p = watts / ftp * 100;
+  const r = Math.round(p * 2) / 2;
+  return (Number.isInteger(r) ? r : r.toFixed(1)) + "%";
+}
+function stepsToText(steps, ftp) {
+  return steps.map(st => st.from != null
+    ? fmtDurText(st.sec) + " " + pctText(st.from, ftp).replace("%", "") + "-" + pctText(st.to, ftp)
+    : fmtDurText(st.sec) + " " + pctText(st.watts, ftp)).join("\n");
+}
+function parseZwo(xmlText, ftp) {
+  const doc = new DOMParser().parseFromString(xmlText, "text/xml");
+  if (doc.querySelector("parsererror")) throw new Error("XMLとして読めませんでした");
+  const nameEl = doc.querySelector("workout_file > name");
+  const wk = doc.querySelector("workout");
+  if (!wk) throw new Error("workout要素がありません");
+  const steps = [];
+  let ignored = 0;
+  const num = (el, attr) => { const v = Number(el.getAttribute(attr)); return isFinite(v) ? v : null; };
+  for (const el of wk.children) {
+    const tag = el.tagName;
+    if (tag === "SteadyState") {
+      const d = num(el, "Duration"), p = num(el, "Power");
+      if (d && p != null) steps.push({ sec: Math.round(d), watts: Math.round(p * ftp) });
+    } else if (tag === "Ramp" || tag === "Warmup" || tag === "Cooldown") {
+      // PowerLow＝開始値、PowerHigh＝終了値として読む（TrainerDayの解釈に合わせる）
+      const d = num(el, "Duration"), lo = num(el, "PowerLow"), hi = num(el, "PowerHigh");
+      if (d && lo != null && hi != null) steps.push({ sec: Math.round(d), from: Math.round(lo * ftp), to: Math.round(hi * ftp) });
+    } else if (tag === "IntervalsT") {
+      const rep = num(el, "Repeat") || 1, onD = num(el, "OnDuration"), onP = num(el, "OnPower"), offD = num(el, "OffDuration"), offP = num(el, "OffPower");
+      for (let i = 0; i < rep; i++) {
+        if (onD && onP != null) steps.push({ sec: Math.round(onD), watts: Math.round(onP * ftp) });
+        if (offD && offP != null) steps.push({ sec: Math.round(offD), watts: Math.round(offP * ftp) });
+      }
+    } else if (tag === "FreeRide") {
+      ignored++;
+    }
+  }
+  return { name: nameEl ? nameEl.textContent.trim() : "", steps: steps, ignored: ignored };
+}
+let editWorkoutId = null;
+async function renderWorkouts() {
+  const list = await dbWorkoutsAll();
+  if (!list.length) { $("woList").innerHTML = "<span class='meta'>まだワークアウトがありません。「新規作成」か「ZWOファイルを取り込む」から作れます。</span>"; return; }
+  $("woList").innerHTML = list.map(w => {
+    const tot = planTotals(w.steps || [], getFtp());
+    return "<div class='row' data-woid='" + w.id + "' style='justify-content:space-between; border-bottom:1px solid var(--line); padding:7px 2px; cursor:pointer'>"
+      + "<span><b>" + escapeHtml(w.name || "（無題）") + "</b> <span class='meta'>" + fmtDur(tot.dur) + " / 推定TSS " + (tot.tss != null ? tot.tss : "-") + "</span></span>"
+      + "<span class='meta'>クリックで編集</span></div>";
+  }).join("");
+  $("woList").querySelectorAll("[data-woid]").forEach(el => el.onclick = () => openWorkoutEditor(el.dataset.woid));
+}
+async function openWorkoutEditor(id) {
+  const list = await dbWorkoutsAll();
+  const w = id ? list.find(x => x.id === id) : null;
+  editWorkoutId = w ? w.id : null;
+  $("woEdTitle").textContent = w ? "ワークアウトの編集" : "ワークアウトの新規作成";
+  $("woName").value = w ? (w.name || "") : "";
+  $("woText").value = w ? (w.text || "") : "";
+  $("woDelete").style.display = w ? "" : "none";
+  $("workoutEditor").classList.remove("hidden");
+  updateWoPreview();
+  $("workoutEditor").scrollIntoView({ behavior: "smooth" });
+}
+function updateWoPreview() {
+  const ftp = getFtp();
+  const { steps, errors } = parsePrescription($("woText").value, ftp);
+  const tot = planTotals(steps, ftp);
+  drawProfile(steps, ftp, $("woChart"));
+  $("woTotals").textContent = "合計時間 " + fmtDur(tot.dur) + " / 推定NP " + (tot.np != null ? tot.np + "W" : "-") + " / 推定TSS " + (tot.tss != null ? tot.tss : "-") + "（FTP " + ftp + "W）" + (errors.length ? " / 読めない行: " + errors.join(", ") + "行目" : "");
+  return { steps: steps, errors: errors };
+}
+$("woText").oninput = updateWoPreview;
+$("woName").oninput = updateWoPreview;
+$("woNew").onclick = () => openWorkoutEditor(null);
+$("woClose").onclick = () => $("workoutEditor").classList.add("hidden");
+$("woSave").onclick = async () => {
+  const { steps, errors } = updateWoPreview();
+  if (errors.length) { toast("読めない行があります：" + errors.join(", ") + "行目"); return; }
+  if (!steps.length) { toast("ステップがありません"); return; }
+  const name = $("woName").value.trim() || "（無題）";
+  const id = editWorkoutId || ("w" + Date.now().toString(36) + Math.floor(Math.random() * 1e4).toString(36));
+  await dbWorkoutPut({ id: id, name: name, text: $("woText").value, steps: steps });
+  editWorkoutId = id;
+  toast("ワークアウト「" + name + "」を保存しました");
+  $("workoutEditor").classList.add("hidden");
+  renderWorkouts();
+};
+$("woDelete").onclick = async () => {
+  if (!editWorkoutId) return;
+  if (!confirm("このワークアウトを削除しますか？（配置済みの計画はコピーなので残ります）")) return;
+  await dbWorkoutDel(editWorkoutId);
+  editWorkoutId = null;
+  $("workoutEditor").classList.add("hidden");
+  toast("削除しました"); renderWorkouts();
+};
+$("woZwo").onclick = () => {
+  const { steps, errors } = updateWoPreview();
+  if (errors.length || !steps.length) { toast("ZWOにできるステップがありません"); return; }
+  const blob = new Blob([buildZwo($("woName").value.trim(), steps, getFtp())], { type: "application/xml" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = ($("woName").value.trim() || "workout").replace(/[\\/:*?"<>|]/g, "_") + ".zwo";
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+};
+$("woImportBtn").onclick = () => $("woFile").click();
+$("woFile").addEventListener("change", async e => {
+  const files = Array.from(e.target.files || []);
+  e.target.value = "";
+  if (!files.length) return;
+  const ftp = getFtp();
+  let imported = 0, ignored = 0, skipped = 0;
+  const existing = await dbWorkoutsAll();
+  const seen = new Set(existing.map(w => (w.name || "") + "\n" + (w.text || "")));
+  const failed = [];
+  let lastId = null, lastName = "";
+  for (const f of files) {
+    try {
+      const parsed = parseZwo(await f.text(), ftp);
+      if (!parsed.steps.length) { failed.push(f.name); continue; }
+      const name = parsed.name || f.name.replace(/\.zwo$/i, "");
+      const text = stepsToText(parsed.steps, ftp);
+      const key = name + "\n" + text;
+      if (seen.has(key)) { skipped++; continue; }
+      seen.add(key);
+      const id = "w" + Date.now().toString(36) + Math.floor(Math.random() * 1e6).toString(36);
+      await dbWorkoutPut({ id: id, name: name, text: text, steps: parsed.steps });
+      imported++;
+      ignored += parsed.ignored || 0;
+      lastId = id; lastName = name;
+    } catch (err) {
+      failed.push(f.name);
+    }
+  }
+  if (!imported) { toast(skipped && !failed.length ? "すでに取り込み済みでした（" + skipped + "件）" : "ZWOを取り込めませんでした（" + failed.length + "件失敗）"); return; }
+  let msg = files.length === 1
+    ? "ZWOを取り込みました：「" + lastName + "」"
+    : "ZWOを" + imported + "件取り込みました";
+  if (skipped) msg += "（取り込み済み " + skipped + "件は除きました）";
+  if (ignored) msg += "（フリーライド " + ignored + "件は除きました）";
+  if (failed.length) msg += "（失敗 " + failed.length + "件：" + failed.slice(0, 3).join("、") + (failed.length > 3 ? " ほか" : "") + "）";
+  toast(msg);
+  renderWorkouts();
+  if (files.length === 1 && lastId) openWorkoutEditor(lastId);
+});
+/* --- 配置 --- */
+async function openPlanEditor(dateStr) {
+  editDate = dateStr;
+  const plans = await dbPlansAll();
+  const p = plans.find(x => x.date === dateStr);
+  const list = await dbWorkoutsAll();
+  $("ppTitle").textContent = dateStr + " の計画";
+  $("ppCurrent").innerHTML = p
+    ? "現在の配置：<b>" + escapeHtml(p.title || "（無題）") + "</b>（" + fmtDur(planTotals(p.steps || [], getFtp()).dur) + " / 推定TSS " + (planTotals(p.steps || [], getFtp()).tss != null ? planTotals(p.steps || [], getFtp()).tss : "-") + "）"
+    : "現在の配置：なし";
+  $("ppSelect").innerHTML = list.length ? list.map(w => "<option value='" + w.id + "'>" + escapeHtml(w.name || "（無題）") + "</option>").join("") : "<option value=''>（ワークアウトがありません）</option>";
+  $("ppRemove").style.display = p ? "" : "none";
+  updatePpInfo(list);
+  $("placePanel").classList.remove("hidden");
+  $("placePanel").scrollIntoView({ behavior: "smooth" });
+}
+async function updatePpInfo(list) {
+  list = list || await dbWorkoutsAll();
+  const w = list.find(x => x.id === $("ppSelect").value);
+  if (!w) { $("ppInfo").textContent = list.length ? "" : "先に「ワークアウト」で作成してください。"; return; }
+  const tot = planTotals(w.steps || [], getFtp());
+  $("ppInfo").textContent = "選択中：" + (w.name || "（無題）") + " / " + fmtDur(tot.dur) + " / 推定TSS " + (tot.tss != null ? tot.tss : "-");
+}
+$("ppSelect").onchange = () => updatePpInfo();
+$("ppClose").onclick = () => $("placePanel").classList.add("hidden");
+$("ppPlace").onclick = async () => {
+  if (!editDate) return;
+  const list = await dbWorkoutsAll();
+  const w = list.find(x => x.id === $("ppSelect").value);
+  if (!w) { toast("配置できるワークアウトがありません"); return; }
+  await dbPlanPut({ date: editDate, title: w.name, text: w.text, steps: w.steps, workoutId: w.id });
+  toast(editDate + " に「" + (w.name || "（無題）") + "」を配置しました");
+  $("placePanel").classList.add("hidden");
+  renderWeek();
+};
+$("ppRemove").onclick = async () => {
+  if (!editDate) return;
+  if (!confirm(editDate + " の配置を外しますか？")) return;
+  await dbPlanDel(editDate);
+  $("placePanel").classList.add("hidden");
+  toast("配置を外しました"); renderWeek();
+};
+/* 旧バージョンのローカル保存ライブラリがあれば、ワークアウトへ移す */
+(async function migrateLibrary() {
+  try {
+    const lib = getHist("ridelog.library");
+    if (lib.length) {
+      const ftp = getFtp();
+      for (const x of lib) {
+        const { steps } = parsePrescription(x.text || "", ftp);
+        await dbWorkoutPut({ id: "w" + Date.now().toString(36) + Math.floor(Math.random() * 1e6).toString(36), name: x.name || x.title || "（無題）", text: x.text || "", steps: steps });
+      }
+      localStorage.removeItem("ridelog.library");
+    }
+  } catch (e) { /* 移行できなくても本体は動く */ }
+  renderWorkouts();
+})();
+renderWeek();
+const _renderWeekHook = window.renderAnalysis;
+window.renderAnalysis = async function () { if (_renderWeekHook) await _renderWeekHook(); renderWeek(); renderWorkouts(); };
+
+/* ================= ページ遷移 ================= */
+let lastPage = "home";
+function showPage(name) {
+  if (name !== "detail") lastPage = name;
+  document.querySelectorAll(".page").forEach(s => s.classList.toggle("on", s.dataset.page === name));
+  document.querySelectorAll("#tabbar button").forEach(b => b.classList.toggle("on", b.dataset.nav === name));
+  window.scrollTo(0, 0);
+  if (name === "analysis" && window.renderAnalysis) window.renderAnalysis();
+  if (name === "calendar") renderWeek();
+  if (name === "workouts") renderWorkouts();
+}
+document.querySelectorAll("#tabbar button").forEach(b => b.onclick = () => showPage(b.dataset.nav));
+$("wipeBtn").onclick = async () => {
+  const all = await dbAll();
+  if (!confirm("すべてのデータを消去しますか？（アクティビティ " + all.length + "件、計画、ワークアウト、設定）")) return;
+  if (!confirm("本当に消去します。元には戻せません。よろしいですか？")) return;
+  try { indexedDB.deleteDatabase("ridelog"); } catch (e) {}
+  Object.keys(localStorage).filter(k => k.startsWith("ridelog.")).forEach(k => localStorage.removeItem(k));
+  toast("消去しました。再読み込みします");
+  setTimeout(() => location.reload(), 700);
+};
+
+/* ================= PWA ================= */
+if ("serviceWorker" in navigator && location.protocol.startsWith("http")) {
+  navigator.serviceWorker.register("sw.js").catch(() => {});
+}
+renderList();
+</script>
+</body>
+</html>
