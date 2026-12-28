@@ -57,6 +57,8 @@
   .mcell.out { opacity:.38; }
   .mcell.today { border-color:var(--green); background:#f2f7ea; }
   .mcell .nm { display:none; }
+  @media (max-width: 899px) { .mmpBlock { display:none; } .mmpBlock.sel { display:block; } }
+  @media (min-width: 900px) { .mmpChips { display:none; } .mmpPeriods { display:grid; grid-template-columns:1fr 1fr; gap:0 16px; } }
   @media (min-width: 900px) { .mcell { min-height:78px; } .mcell .nm { display:block; } }
   @media (min-width: 900px) {
     #tabbar { top:0; bottom:0; right:auto; width:188px; flex-direction:column; justify-content:flex-start; padding-top:76px; }
@@ -72,7 +74,7 @@
 </head>
 <body>
 <header>
-  <h1>🚴 RideLog</h1><span class="ver">v1.0（ダッシュボードと月表示）</span>
+  <h1>🚴 RideLog</h1><span class="ver">v1.2（intervals体重連携）</span>
 </header>
 <nav id="tabbar">
   <button data-nav="home" class="on">🏠 ホーム</button>
@@ -179,7 +181,7 @@
       <span class="chip" data-p="0">全期間</span>
     </div>
     <canvas id="aChart" height="180" style="margin-top:6px"></canvas>
-    <div class="meta">CTL（Fitness）＝緑／ATL（Fatigue）＝赤／TSB（Form）＝灰。TSBは前日終了時点のCTL−ATLです。今日のCTL／ATLには今日の実績を含みます。</div>
+    <div class="meta">CTL（Fitness）＝緑／ATL（Fatigue）＝赤／TSB（Form）＝灰／体重＝青（体重は専用の目盛りで表示）。横の薄い線は25刻みです。TSBは前日終了時点のCTL−ATLです。今日のCTL／ATLには今日の実績を含みます。</div>
     <h2 style="margin-top:14px">週次サマリ（直近8週）</h2>
     <div id="aWeekly"></div>
     <h2 style="margin-top:14px">パワーベスト（全期間）</h2>
@@ -220,6 +222,13 @@
     <div id="dMmp"></div>
     <h2 style="margin-top:14px">ゾーン分布</h2>
     <div id="dZones"></div>
+    <h2 style="margin-top:14px">スプリット</h2>
+    <div class="row" id="splitChips">
+      <span class="chip" data-m="km">1kmごと</span>
+      <span class="chip on" data-m="300">5分ごと</span>
+      <span class="chip" data-m="600">10分ごと</span>
+    </div>
+    <div id="dSplits" style="margin-top:8px"></div>
   </div>
 
 </section>
@@ -259,6 +268,17 @@
     </div>
     <div class="meta" id="histList" style="margin-top:6px"></div>
     <div class="meta">履歴は分析ページのW/kg表示に使われます。</div>
+  </div>
+  <div class="card">
+    <h2>intervals.icu連携（体重の自動取得）</h2>
+    <div class="meta">SleepAppが intervals.icu へ送っている体重を、ここから取り込めます。APIキーはこの端末の中だけに保存されます。</div>
+    <div class="row" style="margin-top:8px">
+      <input type="password" id="intervalsKey" placeholder="intervals.icu のAPIキー" style="width:220px">
+      <button class="sub" id="saveKeyBtn">キーを保存</button>
+      <button id="fetchWeightBtn">体重を取得</button>
+    </div>
+    <div class="meta" id="intervalsStatus" style="margin-top:6px"></div>
+    <div class="meta">キーを保存しておくと、アプリを開いたときに1日1回だけ自動で取得します。</div>
   </div>
   <div class="card">
     <h2>バックアップ</h2>
@@ -446,10 +466,11 @@ function summarize(parsed, name, ftp) {
   });
   // 詳細グラフ用に間引いた時系列（最大1500点）
   const step = Math.max(1, Math.ceil(recs.length / 1500));
-  const series = { step: step, t0: start, power: [], hr: [], cadence: [], speed: [] };
+  const series = { step: step, t0: start, power: [], hr: [], cadence: [], speed: [], altitude: [] };
   for (let i = 0; i < recs.length; i += step) {
     series.power.push(recs[i].power); series.hr.push(recs[i].hr);
     series.cadence.push(recs[i].cadence); series.speed.push(recs[i].speed == null ? null : Math.round(recs[i].speed * 10) / 10);
+    series.altitude.push(recs[i].altitude == null ? null : Math.round(recs[i].altitude * 10) / 10);
   }
   return {
     id: "a" + start + "_" + Math.round(dur),
@@ -568,7 +589,41 @@ renderList = async function () { await _renderListOrig(); if (window.renderAnaly
 $("q").oninput = renderList;
 
 /* ================= 詳細 ================= */
-let detailItem = null, seriesSel = { power: true, hr: true, cadence: false };
+let detailItem = null, seriesSel = { power: true, hr: true, cadence: false, altitude: false };
+let splitMode = "300";
+function computeSplits(a, mode) {
+  const s = a.series;
+  if (!s || !s.power.length) return [];
+  const dt = s.step; // 1点あたりの秒数（記録間隔×間引き）
+  const rows = [];
+  let bucket = [], bucketDist = 0, bucketTime = 0;
+  const flush = () => {
+    if (!bucket.length) return;
+    const avg = key => { const v = bucket.map(p => p[key]).filter(x => x != null); return v.length ? Math.round(v.reduce((x, y) => x + y, 0) / v.length) : null; };
+    rows.push({ time: bucketTime, dist: bucketDist, power: avg("power"), hr: avg("hr"), cadence: avg("cadence") });
+    bucket = []; bucketDist = 0; bucketTime = 0;
+  };
+  for (let i = 0; i < s.power.length; i++) {
+    const dAdd = s.speed[i] != null ? s.speed[i] * dt : 0;
+    bucket.push({ power: s.power[i], hr: s.hr[i], cadence: s.cadence[i] });
+    bucketDist += dAdd; bucketTime += dt;
+    if (mode === "km" ? bucketDist >= 1000 : bucketTime >= Number(mode)) flush();
+  }
+  flush();
+  return rows;
+}
+function renderSplits(a) {
+  $("splitChips").querySelectorAll(".chip").forEach(ch => {
+    ch.classList.toggle("on", ch.dataset.m === splitMode);
+    ch.onclick = () => { splitMode = ch.dataset.m; renderSplits(a); };
+  });
+  const rows = computeSplits(a, splitMode);
+  if (!rows.length) { $("dSplits").innerHTML = "<span class='meta'>時系列データがありません。</span>"; return; }
+  const isKm = splitMode === "km";
+  $("dSplits").innerHTML = "<table><tr><th>区間</th><th>" + (isKm ? "時間" : "距離") + "</th><th>平均パワー</th><th>平均心拍</th><th>平均ケイデンス</th></tr>"
+    + rows.map((r, i) => "<tr><td>" + (isKm ? (i + 1) + " km" : fmtDur(i * Number(splitMode)) + "〜") + "</td><td>" + (isKm ? fmtDur(r.time) : (r.dist / 1000).toFixed(2) + "km") + "</td><td>" + (r.power != null ? r.power + "W" : "-") + "</td><td>" + (r.hr != null ? r.hr : "-") + "</td><td>" + (r.cadence != null ? r.cadence : "-") + "</td></tr>").join("")
+    + "</table><div class='meta'>区間の区切りは保存済み時系列からの概算です。</div>";
+}
 async function showDetail(id) {
   const all = await dbAll();
   detailItem = all.find(a => a.id === id);
@@ -584,7 +639,10 @@ async function showDetail(id) {
     ["平均ケイデンス", a.avgCad != null ? a.avgCad + "rpm" : "-"], ["開始", fmtDateTime(a.start)]
   ];
   $("dStats").innerHTML = stats.map(([k, v]) => "<div class='stat'><div class='k'>" + k + "</div><div class='v'>" + v + "</div></div>").join("");
-  $("seriesChips").innerHTML = [["power", "パワー (W)", "#3c6e1f"], ["hr", "心拍 (bpm)", "#c62828"], ["cadence", "ケイデンス (rpm)", "#6a4fc3"]]
+  const hasAlt = a.series && a.series.altitude && a.series.altitude.some(v => v != null);
+  const chipDefs = [["power", "パワー (W)", "#3c6e1f"], ["hr", "心拍 (bpm)", "#c62828"], ["cadence", "ケイデンス (rpm)", "#6a4fc3"]];
+  if (hasAlt) chipDefs.push(["altitude", "標高 (m)", "#00838f"]);
+  $("seriesChips").innerHTML = chipDefs
     .map(([k, label]) => "<span class='chip" + (seriesSel[k] ? " on" : "") + "' data-k='" + k + "'>" + label + "</span>").join("");
   $("seriesChips").querySelectorAll(".chip").forEach(ch => ch.onclick = () => { seriesSel[ch.dataset.k] = !seriesSel[ch.dataset.k]; showDetail(currentId); });
   $("dMmp").innerHTML = "<table><tr><th>区間</th><th>最大平均パワー</th></tr>" +
@@ -594,6 +652,7 @@ async function showDetail(id) {
     const pct = Math.round(a.zones[i] / zTotal * 1000) / 10;
     return "<div class='bar-row'><span class='nm'>" + n + "</span><span class='bar-track'><span class='bar-fill' style='display:block;width:" + pct + "%'></span></span><span>" + pct + "%</span></div>";
   }).join("");
+  renderSplits(a);
   showPage("detail");
   drawChart(a);
 }
@@ -612,16 +671,18 @@ function drawChart(a) {
   const ctx = c.getContext("2d"); ctx.scale(dpr, dpr);
   ctx.clearRect(0, 0, w, h);
   const s = a.series; if (!s) return;
-  const conf = [["power", "#3c6e1f"], ["hr", "#c62828"], ["cadence", "#6a4fc3"]];
+  const conf = [["power", "#3c6e1f"], ["hr", "#c62828"], ["cadence", "#6a4fc3"], ["altitude", "#00838f"]];
   for (const [key, color] of conf) {
     if (!seriesSel[key]) continue;
-    const vals = s[key].filter(v => v != null);
+    const arr = s[key] || [];
+    const vals = arr.filter(v => v != null);
     if (!vals.length) continue;
-    const max = Math.max.apply(null, vals) * 1.1 || 1;
+    let max = Math.max.apply(null, vals) * 1.1 || 1, min = 0;
+    if (key === "altitude") { min = Math.min.apply(null, vals); max = Math.max.apply(null, vals); if (max - min < 10) { max += 5; min -= 5; } }
     ctx.beginPath(); let started = false;
-    s[key].forEach((v, i) => {
+    arr.forEach((v, i) => {
       if (v == null) { started = false; return; }
-      const px = i / (s[key].length - 1) * w, py = h - (v / max) * (h - 10) - 5;
+      const px = i / (arr.length - 1) * w, py = h - ((v - min) / (max - min)) * (h - 10) - 5;
       started ? ctx.lineTo(px, py) : ctx.moveTo(px, py); started = true;
     });
     ctx.strokeStyle = color; ctx.lineWidth = 1.3; ctx.stroke();
@@ -637,11 +698,47 @@ function drawChart(a) {
     if (s.hr[idx] != null) parts.push("心拍 " + s.hr[idx] + "bpm");
     if (s.cadence[idx] != null) parts.push("ケイデンス " + s.cadence[idx] + "rpm");
     if (s.speed[idx] != null) parts.push("速度 " + (s.speed[idx] * 3.6).toFixed(1) + "km/h");
+    if (s.altitude && s.altitude[idx] != null) parts.push("標高 " + s.altitude[idx] + "m");
     tip.textContent = parts.join(" / ");
   };
   c.onmousemove = e => showTip(e.clientX);
   c.ontouchstart = e => { if (e.touches.length) showTip(e.touches[0].clientX); };
   c.ontouchmove = e => { if (e.touches.length) showTip(e.touches[0].clientX); };
+}
+
+/* ================= アクティビティ表示ヘルパー ================= */
+function actDisplayName(a, planTitle) {
+  if (planTitle) return planTitle;
+  let n = (a.name || "").replace(/\.(fit|gz)$/i, "").replace(/^\d{4}-\d{2}-\d{2}[_ ]/, "").replace(/^[0-9a-f]{16,}[_ ]/i, "").replace(/[_]+/g, " ").trim();
+  if (!n || /^\d+$/.test(n)) return "ライド";
+  return n;
+}
+function ifOf(a) { return (a.np != null && a.ftpUsed) ? Math.round(a.np / a.ftpUsed * 100) / 100 : null; }
+function ifColor(v) { return v == null ? "#999" : v < 0.75 ? "#7ba05b" : v < 0.85 ? "#c9a227" : v < 0.95 ? "#d96c00" : v < 1.05 ? "#c62828" : "#7b1fa2"; }
+function drawSpark(canvas, a) {
+  if (!canvas || !canvas.clientWidth || !a.series || !a.series.power.length) return;
+  const dpr = window.devicePixelRatio || 1;
+  const w = canvas.clientWidth, h = 36;
+  canvas.width = w * dpr; canvas.height = h * dpr;
+  const ctx = canvas.getContext("2d"); ctx.scale(dpr, dpr);
+  const vals = a.series.power;
+  const max = Math.max.apply(null, vals.filter(v => v != null)) * 1.1 || 1;
+  ctx.beginPath(); ctx.moveTo(0, h);
+  let started = false;
+  vals.forEach((v, i) => {
+    if (v == null) return;
+    const px = i / (vals.length - 1) * w, py = h - (v / max) * (h - 3) - 1;
+    started ? ctx.lineTo(px, py) : ctx.moveTo(px, py); started = true;
+  });
+  ctx.lineTo(w, h); ctx.closePath();
+  ctx.fillStyle = "rgba(60,110,31,.35)"; ctx.fill();
+  ctx.beginPath(); started = false;
+  vals.forEach((v, i) => {
+    if (v == null) { started = false; return; }
+    const px = i / (vals.length - 1) * w, py = h - (v / max) * (h - 3) - 1;
+    started ? ctx.lineTo(px, py) : ctx.moveTo(px, py); started = true;
+  });
+  ctx.strokeStyle = "#3c6e1f"; ctx.lineWidth = 1.2; ctx.stroke();
 }
 
 /* ================= ダッシュボード ================= */
@@ -689,12 +786,61 @@ window.renderDashboard = async function () {
   $("dashWeek").innerHTML = "<div class='bar-row'><span class='nm'>実績 " + Math.round(actTss) + " / 計画 " + Math.round(planTss) + "</span><span class='bar-track'><span class='bar-fill' style='display:block;width:" + pct + "%'></span></span><span>" + pct + "%</span></div>"
     + "<div class='meta'>" + wkStart + " 〜 " + wkEnd + "</div>";
   // 最近のアクティビティ
+  const planByDate = {}; plans.forEach(p => planByDate[p.date] = p.title);
   const recent = acts.slice().sort((a, b) => b.start - a.start).slice(0, 5);
-  $("dashRecent").innerHTML = recent.length ? recent.map(x =>
-    "<div class='row' data-actid='" + x.id + "' style='justify-content:space-between; border-bottom:1px solid var(--line); padding:6px 2px; cursor:pointer'><span><b>" + x.date + "</b> <span class='meta'>" + escapeHtml(x.name || "") + "</span></span><span class='meta'>" + fmtDur(x.durSec) + " / TSS " + (x.tss != null ? Math.round(x.tss) : "-") + "</span></div>"
-  ).join("") : "<span class='meta'>まだ記録がありません。</span>";
+  $("dashRecent").innerHTML = recent.length ? recent.map(x => {
+    const ifv = ifOf(x);
+    return "<div data-actid='" + x.id + "' style='border-left:5px solid " + ifColor(ifv) + "; border-bottom:1px solid var(--line); padding:7px 8px; cursor:pointer'>"
+      + "<b>" + escapeHtml(actDisplayName(x, planByDate[x.date])) + "</b> <span class='meta'>" + x.date + "</span>"
+      + "<div class='meta' style='margin-top:2px'>" + fmtDur(x.durSec) + " ／ " + (x.distM != null ? (x.distM / 1000).toFixed(1) + "km ／ " : "") + "NP " + (x.np != null ? x.np + "W" : "-") + " ／ IF " + (ifv != null ? ifv : "-") + " ／ TSS " + (x.tss != null ? Math.round(x.tss) : "-") + "</div></div>";
+  }).join("") : "<span class='meta'>まだ記録がありません。</span>";
   $("dashRecent").querySelectorAll("[data-actid]").forEach(el => el.onclick = () => showDetail(el.dataset.actid));
 };
+
+/* ================= intervals.icu連携（体重） ================= */
+function getIntervalsKey() { return localStorage.getItem("ridelog.intervalsKey") || ""; }
+async function fetchIntervalsWeight(manual) {
+  const key = getIntervalsKey();
+  if (!key) { if (manual) toast("先にAPIキーを保存してください"); return; }
+  const today = fmtDate(Math.floor(Date.now() / 1000));
+  try {
+    const res = await fetch("https://intervals.icu/api/v1/athlete/0/wellness?oldest=2020-01-01&newest=" + today, {
+      headers: { "Authorization": "Basic " + btoa("API_KEY:" + key) }
+    });
+    if (!res.ok) throw new Error("HTTP " + res.status);
+    const list = await res.json();
+    const hist = getHist("ridelog.weightHistory");
+    const byDate = {}; hist.forEach(e => byDate[e.date] = e);
+    let added = 0, updated = 0;
+    for (const e of list) {
+      if (e.weight == null || !e.id) continue;
+      if (!byDate[e.id]) { byDate[e.id] = { date: e.id, kg: e.weight }; added++; }
+      else if (byDate[e.id].kg !== e.weight) { byDate[e.id].kg = e.weight; updated++; }
+    }
+    const merged = Object.values(byDate).sort((a, b) => a.date < b.date ? -1 : 1);
+    setHist("ridelog.weightHistory", merged);
+    localStorage.setItem("ridelog.intervalsLastFetch", today);
+    $("intervalsStatus").textContent = "前回取得：" + today + "（新規 " + added + "件・更新 " + updated + "件）";
+    if (manual || added || updated) toast("体重を取得しました（新規 " + added + "件・更新 " + updated + "件）");
+    if (window.renderPhys) renderPhys();
+    if (window.renderDashboard) window.renderDashboard();
+  } catch (e) {
+    if (manual) toast("体重の取得に失敗しました: " + e.message);
+    $("intervalsStatus").textContent = "取得に失敗しました（" + e.message + "）。キーと通信状態を確認してください。";
+  }
+}
+$("saveKeyBtn").onclick = () => {
+  const v = $("intervalsKey").value.trim();
+  if (v) localStorage.setItem("ridelog.intervalsKey", v); else localStorage.removeItem("ridelog.intervalsKey");
+  toast(v ? "APIキーを保存しました" : "APIキーを消しました");
+};
+$("fetchWeightBtn").onclick = () => fetchIntervalsWeight(true);
+if (getIntervalsKey()) {
+  $("intervalsKey").value = getIntervalsKey();
+  const last = localStorage.getItem("ridelog.intervalsLastFetch");
+  $("intervalsStatus").textContent = last ? "前回取得：" + last : "";
+  if (last !== fmtDate(Math.floor(Date.now() / 1000))) setTimeout(() => fetchIntervalsWeight(false), 1200);
+}
 
 /* ================= バックアップ ================= */
 $("exportBtn").onclick = async () => {
@@ -732,6 +878,7 @@ $("jsonFile").onchange = async () => {
 
 /* ================= 分析（CTL/ATL/TSB・週次・ベスト・体重/FTP） ================= */
 let aPeriodDays = 365;
+let mmpPeriodSel = "0";
 function computeFitness(daily, firstDate, todayStr) {
   // daily: { 'YYYY-MM-DD': tss }、TSBはその日の開始時点（前日終了時）のCTL−ATL
   const out = [];
@@ -787,20 +934,60 @@ window.renderAnalysis = async function () {
     weeks[wk].n++; weeks[wk].dur += a.durSec || 0; weeks[wk].dist += a.distM || 0; weeks[wk].tss += a.tss || 0;
   }
   const wkKeys = Object.keys(weeks).sort().slice(-8).reverse();
-  $("aWeekly").innerHTML = "<table><tr><th>週（月曜〜）</th><th>回数</th><th>時間</th><th>距離</th><th>TSS</th></tr>" +
-    wkKeys.map(k => { const w = weeks[k]; return "<tr><td>" + k + "</td><td>" + w.n + "</td><td>" + fmtDur(w.dur) + "</td><td>" + (w.dist / 1000).toFixed(1) + "km</td><td>" + Math.round(w.tss) + "</td></tr>"; }).join("") + "</table>";
-  // パワーベスト（全期間）
-  const best = {};
-  for (const a of all) for (const [secs] of MMP_WINDOWS) {
-    const v = a.mmp ? a.mmp[secs] : null;
-    if (v != null && (best[secs] == null || v > best[secs].v)) best[secs] = { v: v, date: a.date };
+  const actsByWeek = {};
+  for (const a of all) {
+    const d = new Date(a.date + "T00:00:00");
+    const dow = (d.getDay() + 6) % 7; d.setDate(d.getDate() - dow);
+    const wk = fmtDate(Math.floor(d.getTime() / 1000));
+    if (!actsByWeek[wk]) actsByWeek[wk] = [];
+    actsByWeek[wk].push(a);
   }
-  $("aMmp").innerHTML = "<table><tr><th>区間</th><th>最大平均パワー</th><th>達成日</th></tr>" +
-    MMP_WINDOWS.map(([s, label]) => "<tr><td>" + label + "</td><td>" + (best[s] ? best[s].v + "W" : "-") + "</td><td>" + (best[s] ? best[s].date : "-") + "</td></tr>").join("") + "</table>";
-  drawMmpChart(best);
+  const planByDateW = {}; (await dbPlansAll()).forEach(p => planByDateW[p.date] = p.title);
+  $("aWeekly").innerHTML = "<table><tr><th>週（月曜〜）</th><th>回数</th><th>時間</th><th>距離</th><th>TSS</th></tr>" +
+    wkKeys.map(k => {
+      const w = weeks[k];
+      const items = (actsByWeek[k] || []).slice().sort((a, b) => b.start - a.start);
+      const detail = items.map(x => "<div data-actid='" + x.id + "' style='padding:5px 2px; border-bottom:1px dotted var(--line); cursor:pointer'><b>" + escapeHtml(actDisplayName(x, planByDateW[x.date])) + "</b> <span class='meta'>" + x.date + " / " + fmtDur(x.durSec) + " / NP " + (x.np != null ? x.np + "W" : "-") + " / TSS " + (x.tss != null ? Math.round(x.tss) : "-") + "</span></div>").join("");
+      return "<tr class='wkRow' data-wk='" + k + "' style='cursor:pointer'><td>" + k + " ▸</td><td>" + w.n + "</td><td>" + fmtDur(w.dur) + "</td><td>" + (w.dist / 1000).toFixed(1) + "km</td><td>" + Math.round(w.tss) + "</td></tr>"
+        + "<tr class='wkDetail hidden' data-wkd='" + k + "'><td colspan='5' style='text-align:left'>" + detail + "</td></tr>";
+    }).join("") + "</table>"
+    + "<div class='meta'>週の行を押すと、その週のアクティビティが展開します。アクティビティを押すと詳細が開きます。</div>";
+  $("aWeekly").querySelectorAll(".wkRow").forEach(tr => tr.onclick = () => {
+    const det = $("aWeekly").querySelector("[data-wkd='" + tr.dataset.wk + "']");
+    if (det) det.classList.toggle("hidden");
+  });
+  $("aWeekly").querySelectorAll("[data-actid]").forEach(el => el.onclick = () => showDetail(el.dataset.actid));
+  // パワーベスト（期間別）
+  const periods = [["30", "直近30日", 30], ["90", "直近90日", 90], ["365", "直近1年", 365], ["0", "全期間", 0]];
+  const bestByPeriod = {};
+  for (const [key, , days] of periods) {
+    const cutoff = days ? fmtDate(Math.floor(Date.now() / 1000) - days * 86400) : null;
+    const best = {};
+    for (const a of all) {
+      if (cutoff && a.date < cutoff) continue;
+      for (const [secs] of MMP_WINDOWS) {
+        const v = a.mmp ? a.mmp[secs] : null;
+        if (v != null && (best[secs] == null || v > best[secs].v)) best[secs] = { v: v, date: a.date };
+      }
+    }
+    bestByPeriod[key] = best;
+  }
+  $("aMmp").innerHTML = "<div class='row mmpChips' style='margin-bottom:8px'>" + periods.map(([key, label]) => "<span class='chip" + (key === mmpPeriodSel ? " on" : "") + "' data-mp='" + key + "'>" + label + "</span>").join("") + "</div>"
+    + "<div class='mmpPeriods'>" + periods.map(([key, label]) => {
+      const best = bestByPeriod[key];
+      return "<div class='mmpBlock" + (key === mmpPeriodSel ? " sel" : "") + "' data-mpb='" + key + "'><h2 style='font-size:13px; margin:6px 0 4px'>" + label + "</h2><table><tr><th>区間</th><th>最大平均パワー</th><th>達成日</th></tr>"
+        + MMP_WINDOWS.map(([s, lab]) => "<tr><td>" + lab + "</td><td>" + (best[s] ? best[s].v + "W" : "-") + "</td><td>" + (best[s] ? best[s].date : "-") + "</td></tr>").join("") + "</table></div>";
+    }).join("") + "</div>";
+  $("aMmp").querySelectorAll("[data-mp]").forEach(ch => ch.onclick = () => {
+    mmpPeriodSel = ch.dataset.mp;
+    $("aMmp").querySelectorAll("[data-mp]").forEach(x => x.classList.toggle("on", x.dataset.mp === mmpPeriodSel));
+    $("aMmp").querySelectorAll(".mmpBlock").forEach(b => b.classList.toggle("sel", b.dataset.mpb === mmpPeriodSel));
+  });
+  drawMmpChart(bestByPeriod["0"]);
   renderPhys(all, todayStr);
 };
-function drawLineChart(canvas, seriesList, days) {
+function drawLineChart(canvas, seriesList, days, opts) {
+  opts = opts || {};
   const c = canvas; if (!c || !c.clientWidth) return;
   const dpr = window.devicePixelRatio || 1;
   const w = c.clientWidth, h = Number(c.dataset.baseH || (c.dataset.baseH = c.getAttribute("height") || 160));
@@ -808,26 +995,50 @@ function drawLineChart(canvas, seriesList, days) {
   const ctx = c.getContext("2d"); ctx.scale(dpr, dpr);
   ctx.clearRect(0, 0, w, h);
   const n = days > 0 ? Math.min(days, seriesList[0].values.length) : seriesList[0].values.length;
-  const sliced = seriesList.map(s => ({ color: s.color, values: s.values.slice(-n) }));
+  const sliced = seriesList.map(s => ({ color: s.color, own: !!s.ownScale, values: s.values.slice(-n) }));
   let max = 0, min = 0;
-  for (const s of sliced) for (const v of s.values) { if (v > max) max = v; if (v < min) min = v; }
+  for (const s of sliced) { if (s.own) continue; for (const v of s.values) { if (v == null) continue; if (v > max) max = v; if (v < min) min = v; } }
   max = max * 1.1 || 1; min = min * 1.1;
-  ctx.strokeStyle = "#ddd"; ctx.beginPath(); ctx.moveTo(0, h - (0 - min) / (max - min) * h); ctx.lineTo(w, h - (0 - min) / (max - min) * h); ctx.stroke();
+  const Y = v => h - (v - min) / (max - min) * h;
+  if (opts.gridStep) {
+    ctx.font = "10px sans-serif";
+    for (let gv = Math.ceil(min / opts.gridStep) * opts.gridStep; gv <= max; gv += opts.gridStep) {
+      ctx.strokeStyle = "#e3e3e3"; ctx.beginPath(); ctx.moveTo(0, Y(gv)); ctx.lineTo(w, Y(gv)); ctx.stroke();
+      ctx.fillStyle = "#999"; ctx.fillText(String(gv), 2, Y(gv) - 2);
+    }
+  }
+  ctx.strokeStyle = "#bbb"; ctx.beginPath(); ctx.moveTo(0, Y(0)); ctx.lineTo(w, Y(0)); ctx.stroke();
   for (const s of sliced) {
+    let sMin = min, sMax = max;
+    if (s.own) {
+      const vs = s.values.filter(v => v != null);
+      if (!vs.length) continue;
+      sMin = Math.min.apply(null, vs); sMax = Math.max.apply(null, vs);
+      if (sMax - sMin < 1) { sMax += 0.5; sMin -= 0.5; }
+      const pad = (sMax - sMin) * 0.15; sMax += pad; sMin -= pad;
+    }
     ctx.beginPath(); let started = false;
     s.values.forEach((v, i) => {
-      const px = n <= 1 ? 0 : i / (n - 1) * w, py = h - (v - min) / (max - min) * h;
+      if (v == null) { started = false; return; }
+      const px = n <= 1 ? 0 : i / (n - 1) * w, py = h - (v - sMin) / (sMax - sMin) * h;
       started ? ctx.lineTo(px, py) : ctx.moveTo(px, py); started = true;
     });
     ctx.strokeStyle = s.color; ctx.lineWidth = 1.4; ctx.stroke();
   }
 }
 function drawFitnessChart(series) {
+  const weights = getHist("ridelog.weightHistory").sort((a, b) => a.date < b.date ? -1 : 1);
+  const wVals = series.map(d => {
+    let wv = null;
+    for (const e of weights) { if (e.date <= d.date) wv = e.kg; else break; }
+    return wv;
+  });
   drawLineChart($("aChart"), [
     { color: "#3c6e1f", values: series.map(d => d.ctl) },
     { color: "#c62828", values: series.map(d => d.atl) },
-    { color: "#888", values: series.map(d => d.tsb) }
-  ], aPeriodDays);
+    { color: "#888", values: series.map(d => d.tsb) },
+    { color: "#1565c0", values: wVals, ownScale: true }
+  ], aPeriodDays, { gridStep: 25 });
 }
 $("aPeriod").querySelectorAll(".chip").forEach(ch => ch.onclick = () => {
   aPeriodDays = Number(ch.dataset.p);
@@ -1102,12 +1313,19 @@ async function renderWeek() {
     }
     if (a) {
       wkActTss += a.tss;
-      inner += a.items.map(x => "<div style='font-size:13px; color:var(--green); margin-top:5px'>✓ 実績：" + (x.distM != null ? (x.distM / 1000).toFixed(1) + "km ／ " : "") + fmtDur(x.durSec) + " ／ NP " + (x.np != null ? x.np + "W" : "-") + " ／ TSS " + (x.tss != null ? Math.round(x.tss) : "-") + "</div>").join("");
+      inner += a.items.map(x => {
+        const ifv = ifOf(x);
+        return "<div style='margin-top:7px; border-left:5px solid " + ifColor(ifv) + "; padding-left:8px'><b>" + escapeHtml(actDisplayName(x, p ? p.title : null)) + "</b>"
+          + "<div class='meta'>✓ " + (x.distM != null ? (x.distM / 1000).toFixed(1) + "km ／ " : "") + fmtDur(x.durSec) + " ／ NP " + (x.np != null ? x.np + "W" : "-") + " ／ IF " + (ifv != null ? ifv : "-") + " ／ TSS " + (x.tss != null ? Math.round(x.tss) : "-") + "</div>"
+          + "<canvas class='spark' data-spark='" + x.id + "' height='36' style='margin-top:3px'></canvas></div>";
+      }).join("");
     }
     html += "<div data-date='" + ds + "' style='border:1px solid " + (isToday ? "var(--green)" : "var(--line)") + "; border-radius:6px; padding:9px 10px; margin-bottom:8px; cursor:pointer; background:" + (isToday ? "#f2f7ea" : "#fff") + "'>" + inner + "</div>";
   }
   html += "<div class='meta'>週合計：計画TSS " + Math.round(wkPlanTss) + " / 実績TSS " + Math.round(wkActTss) + "</div>";
   $("weekGrid").innerHTML = html;
+  const actById = {}; acts.forEach(x => actById[x.id] = x);
+  $("weekGrid").querySelectorAll("canvas.spark").forEach(cv => drawSpark(cv, actById[cv.dataset.spark]));
   $("weekGrid").querySelectorAll("[data-date]").forEach(el => el.onclick = () => openPlanEditor(el.dataset.date));
 }
 /* --- 月表示 --- */
