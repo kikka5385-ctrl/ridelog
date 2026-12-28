@@ -74,7 +74,7 @@
 </head>
 <body>
 <header>
-  <h1>🚴 RideLog</h1><span class="ver">v2.2（取り込みの不具合修正）</span>
+  <h1>🚴 RideLog</h1><span class="ver">v2.3（計算はRideLog側のFTPで統一）</span>
 </header>
 <nav id="tabbar">
   <button data-nav="home" class="on">🏠 ホーム</button>
@@ -477,6 +477,7 @@ const MMP_WINDOWS = [[5, "5秒"], [30, "30秒"], [60, "1分"], [300, "5分"], [1
 const ZONE_BOUNDS = [0.55, 0.75, 0.90, 1.05, 1.20, 1.50];
 const ZONE_NAMES = ["Z1 回復", "Z2 耐久", "Z3 テンポ", "Z4 閾値", "Z5 VO2", "Z6 無酸素", "Z7 神経筋"];
 function summarize(parsed, name, ftp) {
+  ftp = ftp || getFtp(); // FTPは必ずRideLog側の設定を使う
   const recs = parsed.records, ses = parsed.session || {};
   if (!recs.length) throw new Error("レコードがありません");
   const t0 = recs.find(r => r.t != null);
@@ -951,7 +952,7 @@ async function importFromIntervals(manual) {
           }
         }
         if (!buf) throw new Error("ファイル取得不可（" + lastErr + "）");
-        const rec = summarize(parseFit(buf), (a.name || "intervals") + ".fit");
+        const rec = summarize(parseFit(buf), (a.name || "intervals") + ".fit", getFtp());
         rec.extSource = "intervals:" + aid;
         const exist = await dbHas(rec.id);
         if (exist) dup++; else { await dbPut(rec); added++; }
@@ -1914,6 +1915,34 @@ $("wipeBtn").onclick = async () => {
 if ("serviceWorker" in navigator && location.protocol.startsWith("http")) {
   navigator.serviceWorker.register("sw.js").catch(() => {});
 }
+// FTP未設定のまま取り込まれた記録（旧版の不具合）を、RideLog側のFTPで計算し直す
+(async function repairFtpRecords() {
+  try {
+    const ftp = getFtp();
+    const all = await dbAll();
+    let fixed = 0;
+    for (const a of all) {
+      if (a.ftpUsed != null && a.tss != null) continue;
+      if (a.np == null || !a.durSec) continue;
+      a.tss = Math.round(a.durSec * a.np * (a.np / ftp) / (ftp * 3600) * 100 * 10) / 10;
+      a.ftpUsed = ftp;
+      if (a.series && Array.isArray(a.series.power)) {
+        const zoneSecs = [0, 0, 0, 0, 0, 0, 0];
+        const step = a.series.step || 1;
+        for (const p of a.series.power) {
+          if (p == null) continue;
+          const ratio = p / ftp;
+          let z = 0; while (z < 6 && ratio >= ZONE_BOUNDS[z]) z++;
+          zoneSecs[z] += step;
+        }
+        a.zones = zoneSecs;
+      }
+      await dbPut(a);
+      fixed++;
+    }
+    if (fixed) { toast("FTP未設定で取り込まれた " + fixed + " 件を、現在のFTPで計算し直しました"); renderList(); if (window.renderDashboard) window.renderDashboard(); }
+  } catch (e) { /* 修復に失敗しても通常動作は続ける */ }
+})();
 renderList();
 </script>
 </body>
