@@ -91,7 +91,7 @@
 </head>
 <body>
 <header>
-  <h1>🚴 RideLog</h1><span class="ver">v3.5（詳細：縦並びタイムライン・W'bal・パワーカーブ・RPE）</span>
+  <h1>🚴 RideLog</h1><span class="ver">v3.6（パワーカーブもタッチ対応）</span>
 </header>
 <nav id="tabbar">
   <button data-nav="home" class="on">🏠 ホーム</button>
@@ -873,6 +873,13 @@ async function showDetail(id) {
   showPage("detail");
   drawStackCharts(a);
   drawPowerCurve(a);
+  const pc = $("powerCurve");
+  if (pc) {
+    pc.style.touchAction = "pan-y";
+    const handler = e => powerCurvePointer(a, e);
+    pc.onpointermove = handler; pc.onpointerdown = handler;
+    pc.onpointerleave = () => { drawPowerCurve(a); };
+  }
 }
 $("backBtn").onclick = () => { showPage(lastPage); renderList(); };
 $("delBtn").onclick = async () => {
@@ -982,7 +989,7 @@ function drawStackCharts(a, hiIdx) {
 }
 
 /* ---- パワーカーブ（この記録の中での最大平均パワーの推移） ---- */
-function drawPowerCurve(a) {
+function drawPowerCurve(a, hiSec) {
   const c = $("powerCurve"); if (!c) return;
   const dpr = window.devicePixelRatio || 1;
   const w = c.clientWidth || 600, H = 180;
@@ -995,6 +1002,7 @@ function drawPowerCurve(a) {
   const pts = [];
   for (const sec of cand) { if (sec > durMax) break; const v = bestPowerFromSeries(a, sec); if (v != null) pts.push({ sec: sec, v: v }); }
   if (pts.length < 2) { $("powerCurveTip").textContent = "記録が短いため、パワーカーブは作れません。"; return; }
+  window._pcPts = pts; window._pcFor = a.id;
   const LP = 40, RP = 8, TP = 8, BP = 18, pw = w - LP - RP, ph = H - TP - BP;
   const lmin = Math.log(pts[0].sec), lmax = Math.log(pts[pts.length - 1].sec);
   const vmax = Math.max.apply(null, pts.map(p => p.v)) * 1.1 || 1;
@@ -1013,7 +1021,27 @@ function drawPowerCurve(a) {
   pts.forEach((p, i) => { const px = xOf(p.sec), py = yOf(p.v); i ? ctx.lineTo(px, py) : ctx.moveTo(px, py); });
   ctx.strokeStyle = "#3c6e1f"; ctx.lineWidth = 1.6; ctx.stroke();
   pts.forEach(p => { ctx.beginPath(); ctx.arc(xOf(p.sec), yOf(p.v), 2.4, 0, Math.PI * 2); ctx.fillStyle = "#3c6e1f"; ctx.fill(); });
-  $("powerCurveTip").textContent = "横軸は時間（対数）、縦軸はその時間での最大平均パワーです。" + pts.map(p => (p.sec < 60 ? p.sec + "秒" : (p.sec / 60) + "分") + " " + p.v + "W").join(" ／ ");
+  const hi = hiSec != null ? pts.reduce((best, p) => Math.abs(Math.log(p.sec) - Math.log(hiSec)) < Math.abs(Math.log(best.sec) - Math.log(hiSec)) ? p : best, pts[0]) : null;
+  if (hi) {
+    const px = xOf(hi.sec);
+    ctx.beginPath(); ctx.moveTo(px, TP); ctx.lineTo(px, TP + ph);
+    ctx.strokeStyle = "rgba(60,60,60,.65)"; ctx.lineWidth = 1; ctx.setLineDash([4, 3]); ctx.stroke(); ctx.setLineDash([]);
+    ctx.beginPath(); ctx.arc(px, yOf(hi.v), 5, 0, Math.PI * 2);
+    ctx.fillStyle = "#3c6e1f"; ctx.fill(); ctx.strokeStyle = "#fff"; ctx.lineWidth = 1.5; ctx.stroke();
+    $("powerCurveTip").textContent = "▶ " + (hi.sec < 60 ? hi.sec + "秒" : (hi.sec / 60) + "分") + "：最大平均パワー " + hi.v + "W（FTP比 " + Math.round(hi.v / (a.ftpUsed || getFtp()) * 100) + "%）";
+  } else {
+    $("powerCurveTip").textContent = "横軸は時間（対数）、縦軸はその時間での最大平均パワーです。カーブに触れる／マウスを合わせると、その時間の値が出ます。" + pts.map(p => (p.sec < 60 ? p.sec + "秒" : (p.sec / 60) + "分") + " " + p.v + "W").join(" ／ ");
+  }
+}
+function powerCurvePointer(a, e) {
+  const pts = window._pcPts;
+  if (!pts || window._pcFor !== a.id || pts.length < 2) return;
+  const c = $("powerCurve"); const rect = c.getBoundingClientRect();
+  const LP = 40, RP = 8, pw = rect.width - LP - RP;
+  const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left - LP) / Math.max(1, pw)));
+  const lmin = Math.log(pts[0].sec), lmax = Math.log(pts[pts.length - 1].sec);
+  const sec = Math.exp(lmin + ratio * (lmax - lmin));
+  drawPowerCurve(a, sec);
 }
 
 /* ================= アクティビティ表示ヘルパー ================= */
