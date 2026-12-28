@@ -53,6 +53,11 @@
   #tabbar button { flex:1; background:none; border:none; color:rgba(255,255,255,.78); font-weight:600; padding:10px 2px calc(10px + env(safe-area-inset-bottom)); font-size:12px; cursor:pointer; }
   #tabbar button.on { color:#fff; font-weight:800; box-shadow:inset 0 2px 0 #fff; }
   body { padding-bottom:60px; }
+  .mcell { border:1px solid var(--line); border-radius:6px; padding:5px 6px; min-height:52px; cursor:pointer; background:#fff; font-size:12px; }
+  .mcell.out { opacity:.38; }
+  .mcell.today { border-color:var(--green); background:#f2f7ea; }
+  .mcell .nm { display:none; }
+  @media (min-width: 900px) { .mcell { min-height:78px; } .mcell .nm { display:block; } }
   @media (min-width: 900px) {
     #tabbar { top:0; bottom:0; right:auto; width:188px; flex-direction:column; justify-content:flex-start; padding-top:76px; }
     #tabbar button { flex:none; text-align:left; padding:13px 20px; font-size:14px; }
@@ -67,7 +72,7 @@
 </head>
 <body>
 <header>
-  <h1>🚴 RideLog</h1><span class="ver">v0.10（表示まわりの修正）</span>
+  <h1>🚴 RideLog</h1><span class="ver">v1.0（ダッシュボードと月表示）</span>
 </header>
 <nav id="tabbar">
   <button data-nav="home" class="on">🏠 ホーム</button>
@@ -78,19 +83,39 @@
 </nav>
 <main>
 <section class="page on" data-page="home">
+  <div class="card" id="dashCard">
+    <h2>ダッシュボード</h2>
+    <div id="dashToday"></div>
+    <div class="grid" id="dashFit" style="margin-top:10px"></div>
+    <h2 style="margin-top:14px">今週の進捗</h2>
+    <div id="dashWeek"></div>
+    <h2 style="margin-top:14px">最近のアクティビティ</h2>
+    <div id="dashRecent"></div>
+  </div>
 </section>
 <section class="page" data-page="calendar">
   <div class="card" id="planCard">
     <h2>計画カレンダー</h2>
     <div class="row" style="justify-content:space-between">
       <span>
-        <button class="sub" id="prevWeek">← 前週</button>
-        <button class="sub" id="thisWeek">今週</button>
-        <button class="sub" id="nextWeek">次週 →</button>
+        <button class="sub" id="prevWeek">← 前</button>
+        <button class="sub" id="thisWeek">今週／今月</button>
+        <button class="sub" id="nextWeek">次 →</button>
       </span>
-      <b id="weekLabel"></b>
+      <span>
+        <span class="chip on" id="modeWeek">週</span>
+        <span class="chip" id="modeMonth">月</span>
+        <b id="weekLabel" style="margin-left:8px"></b>
+      </span>
     </div>
     <div id="weekGrid" style="margin-top:10px"></div>
+    <div id="monthBox" class="hidden" style="margin-top:10px">
+      <div class="row" style="gap:4px; font-size:12px; color:var(--mut); text-align:center">
+        <span style="flex:1">月</span><span style="flex:1">火</span><span style="flex:1">水</span><span style="flex:1">木</span><span style="flex:1">金</span><span style="flex:1">土</span><span style="flex:1">日</span>
+      </div>
+      <div id="monthGrid" style="display:grid; grid-template-columns:repeat(7,1fr); gap:4px; margin-top:4px"></div>
+      <div class="meta" style="margin-top:6px">日付をクリックすると、その週の表示に移ります。●＝計画あり、✓＝実績あり。</div>
+    </div>
     <div class="meta" style="margin-top:6px">日付をクリックすると、ワークアウトを配置できます。実績がある日は ✓ と実績TSSが出ます。</div>
   </div>
 
@@ -242,7 +267,7 @@
       <button class="sub" id="importJsonBtn">バックアップ読み込み</button>
       <input type="file" id="jsonFile" accept=".json" class="hidden">
     </div>
-    <div class="meta" style="margin-top:6px">アクティビティの記録をJSONで書き出し／読み込みします。</div>
+    <div class="meta" style="margin-top:6px">アクティビティ・計画・ワークアウト・FTPと体重の履歴をまとめてJSONで書き出し／読み込みします（旧形式のバックアップも読み込み可）。</div>
   </div>
   <div class="card">
     <h2>データの全消去</h2>
@@ -619,14 +644,71 @@ function drawChart(a) {
   c.ontouchmove = e => { if (e.touches.length) showTip(e.touches[0].clientX); };
 }
 
+/* ================= ダッシュボード ================= */
+window.renderDashboard = async function () {
+  const todayStr = fmtDate(Math.floor(Date.now() / 1000));
+  const plans = await dbPlansAll();
+  const acts = await dbAll();
+  const ftp = getFtp();
+  const tp = plans.find(p => p.date === todayStr);
+  const ta = acts.filter(a => a.date === todayStr);
+  let todayHtml = "<div class='meta'>今日（" + todayStr + "）</div>";
+  if (tp) {
+    const tot = planTotals(tp.steps || [], ftp);
+    todayHtml += "<div style='margin-top:4px'><b>" + escapeHtml(tp.title || "計画") + "</b> <span class='meta'>" + fmtDur(tot.dur) + " / 推定NP " + (tot.np != null ? tot.np + "W" : "-") + " / 推定TSS " + (tot.tss != null ? tot.tss : "-") + "</span></div>";
+  } else {
+    todayHtml += "<div style='margin-top:4px'>今日の計画はありません</div>";
+  }
+  if (ta.length) {
+    todayHtml += ta.map(x => "<div style='color:var(--green); margin-top:4px'>✓ 実績：" + (x.distM != null ? (x.distM / 1000).toFixed(1) + "km ／ " : "") + fmtDur(x.durSec) + " ／ NP " + (x.np != null ? x.np + "W" : "-") + " ／ TSS " + (x.tss != null ? Math.round(x.tss) : "-") + "</div>").join("");
+  }
+  todayHtml += "<div class='row' style='margin-top:8px'><button class='sub' id='dashPlanBtn'>" + (tp ? "今日の配置を変更" : "今日に計画を配置") + "</button></div>";
+  $("dashToday").innerHTML = todayHtml;
+  $("dashPlanBtn").onclick = () => { showPage("calendar"); openPlanEditor(todayStr); };
+  // フィットネス
+  if (acts.length) {
+    const daily = {};
+    acts.forEach(a => { if (a.tss != null) daily[a.date] = (daily[a.date] || 0) + a.tss; });
+    const firstDate = acts.map(a => a.date).sort()[0];
+    const series = computeFitness(daily, firstDate, todayStr);
+    const last = series[series.length - 1];
+    $("dashFit").innerHTML = [["CTL", Math.round(last.ctl)], ["ATL", Math.round(last.atl)], ["TSB", Math.round(last.tsb)]]
+      .map(([k, v]) => "<div class='stat'><div class='k'>" + k + "</div><div class='v'>" + v + "</div></div>").join("");
+  } else {
+    $("dashFit").innerHTML = "<span class='meta'>記録を取り込むとCTL／ATL／TSBが出ます。</span>";
+  }
+  // 今週の進捗（月曜始まり）
+  const d = new Date(); const dow = (d.getDay() + 6) % 7; d.setDate(d.getDate() - dow); d.setHours(0, 0, 0, 0);
+  const wkStart = fmtDate(Math.floor(d.getTime() / 1000));
+  const dEnd = new Date(d); dEnd.setDate(dEnd.getDate() + 6);
+  const wkEnd = fmtDate(Math.floor(dEnd.getTime() / 1000));
+  let planTss = 0, actTss = 0;
+  plans.forEach(p => { if (p.date >= wkStart && p.date <= wkEnd) planTss += planTotals(p.steps || [], ftp).tss || 0; });
+  acts.forEach(a => { if (a.date >= wkStart && a.date <= wkEnd) actTss += a.tss || 0; });
+  const pct = planTss > 0 ? Math.min(100, Math.round(actTss / planTss * 100)) : (actTss > 0 ? 100 : 0);
+  $("dashWeek").innerHTML = "<div class='bar-row'><span class='nm'>実績 " + Math.round(actTss) + " / 計画 " + Math.round(planTss) + "</span><span class='bar-track'><span class='bar-fill' style='display:block;width:" + pct + "%'></span></span><span>" + pct + "%</span></div>"
+    + "<div class='meta'>" + wkStart + " 〜 " + wkEnd + "</div>";
+  // 最近のアクティビティ
+  const recent = acts.slice().sort((a, b) => b.start - a.start).slice(0, 5);
+  $("dashRecent").innerHTML = recent.length ? recent.map(x =>
+    "<div class='row' data-actid='" + x.id + "' style='justify-content:space-between; border-bottom:1px solid var(--line); padding:6px 2px; cursor:pointer'><span><b>" + x.date + "</b> <span class='meta'>" + escapeHtml(x.name || "") + "</span></span><span class='meta'>" + fmtDur(x.durSec) + " / TSS " + (x.tss != null ? Math.round(x.tss) : "-") + "</span></div>"
+  ).join("") : "<span class='meta'>まだ記録がありません。</span>";
+  $("dashRecent").querySelectorAll("[data-actid]").forEach(el => el.onclick = () => showDetail(el.dataset.actid));
+};
+
 /* ================= バックアップ ================= */
 $("exportBtn").onclick = async () => {
-  const all = await dbAll();
-  const blob = new Blob([JSON.stringify({ app: "ridelog", version: 1, exportedAt: new Date().toISOString(), activities: all }, null, 1)], { type: "application/json" });
+  const payload = {
+    app: "ridelog", version: 2, exportedAt: new Date().toISOString(),
+    activities: await dbAll(), plans: await dbPlansAll(), workouts: await dbWorkoutsAll(),
+    ftp: localStorage.getItem("ridelog.ftp"),
+    ftpHistory: getHist("ridelog.ftpHistory"), weightHistory: getHist("ridelog.weightHistory")
+  };
+  const blob = new Blob([JSON.stringify(payload, null, 1)], { type: "application/json" });
   const a = document.createElement("a");
   a.href = URL.createObjectURL(blob); a.download = "ridelog_backup.json"; a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 4000);
-  toast(all.length + "件を書き出しました");
+  toast("アクティビティ " + payload.activities.length + "件・計画 " + payload.plans.length + "件・ワークアウト " + payload.workouts.length + "件を書き出しました");
 };
 $("importJsonBtn").onclick = () => $("jsonFile").click();
 $("jsonFile").onchange = async () => {
@@ -637,7 +719,13 @@ $("jsonFile").onchange = async () => {
     if (!data || !Array.isArray(data.activities)) throw new Error("形式が違います");
     let added = 0;
     for (const item of data.activities) { if (!(await dbHas(item.id))) { await dbPut(item); added++; } }
-    toast("バックアップから " + added + "件を追加しました");
+    let extra = "";
+    if (Array.isArray(data.plans)) { for (const p of data.plans) await dbPlanPut(p); extra += "・計画 " + data.plans.length + "件"; }
+    if (Array.isArray(data.workouts)) { for (const w of data.workouts) await dbWorkoutPut(w); extra += "・ワークアウト " + data.workouts.length + "件"; }
+    if (data.ftp) { localStorage.setItem("ridelog.ftp", data.ftp); $("ftp").value = data.ftp; }
+    if (Array.isArray(data.ftpHistory)) setHist("ridelog.ftpHistory", data.ftpHistory);
+    if (Array.isArray(data.weightHistory)) setHist("ridelog.weightHistory", data.weightHistory);
+    toast("バックアップから " + added + "件を追加しました" + extra);
     renderList();
   } catch (e) { toast("読み込み失敗: " + e.message); }
 };
@@ -985,6 +1073,8 @@ function buildZwo(title, steps, ftp) {
 let weekStart = (() => { const d = new Date(); const dow = (d.getDay() + 6) % 7; d.setDate(d.getDate() - dow); d.setHours(0, 0, 0, 0); return d; })();
 let editDate = null;
 async function renderWeek() {
+  $("weekGrid").classList.remove("hidden");
+  $("monthBox").classList.add("hidden");
   const plans = await dbPlansAll();
   const acts = await dbAll();
   const planMap = {}; plans.forEach(p => planMap[p.date] = p);
@@ -1020,9 +1110,53 @@ async function renderWeek() {
   $("weekGrid").innerHTML = html;
   $("weekGrid").querySelectorAll("[data-date]").forEach(el => el.onclick = () => openPlanEditor(el.dataset.date));
 }
-$("prevWeek").onclick = () => { weekStart.setDate(weekStart.getDate() - 7); renderWeek(); };
-$("nextWeek").onclick = () => { weekStart.setDate(weekStart.getDate() + 7); renderWeek(); };
-$("thisWeek").onclick = () => { const d = new Date(); const dow = (d.getDay() + 6) % 7; d.setDate(d.getDate() - dow); d.setHours(0, 0, 0, 0); weekStart = d; renderWeek(); };
+/* --- 月表示 --- */
+let calMode = "week";
+let monthCursor = (() => { const d = new Date(); return new Date(d.getFullYear(), d.getMonth(), 1); })();
+function renderCalendar() { if (calMode === "month") renderMonth(); else renderWeek(); }
+async function renderMonth() {
+  $("weekGrid").classList.add("hidden");
+  $("monthBox").classList.remove("hidden");
+  const plans = await dbPlansAll();
+  const acts = await dbAll();
+  const planMap = {}; plans.forEach(p => planMap[p.date] = p);
+  const actMap = {};
+  acts.forEach(a => { if (!actMap[a.date]) actMap[a.date] = { n: 0, tss: 0 }; actMap[a.date].n++; actMap[a.date].tss += a.tss || 0; });
+  const y = monthCursor.getFullYear(), mo = monthCursor.getMonth();
+  $("weekLabel").textContent = y + "年" + (mo + 1) + "月";
+  const first = new Date(y, mo, 1);
+  const startDow = (first.getDay() + 6) % 7;
+  const gridStart = new Date(y, mo, 1 - startDow);
+  const todayStr = fmtDate(Math.floor(Date.now() / 1000));
+  let html = "";
+  for (let i = 0; i < 42; i++) {
+    const d = new Date(gridStart); d.setDate(d.getDate() + i);
+    const ds = fmtDate(Math.floor(d.getTime() / 1000));
+    const p = planMap[ds], a = actMap[ds];
+    const out = d.getMonth() !== mo;
+    let inner = "<b>" + d.getDate() + "</b>";
+    if (p) {
+      const tot = planTotals(p.steps || [], getFtp());
+      inner += " <span style='color:var(--green)'>●</span><div class='nm'>" + escapeHtml(p.title || "計画") + "<br><span class='meta'>" + fmtDur(tot.dur) + " / TSS " + (tot.tss != null ? Math.round(tot.tss) : "-") + "</span></div>";
+    }
+    if (a) inner += "<div style='color:var(--green)'>✓<span class='nm'> TSS " + Math.round(a.tss) + "</span></div>";
+    html += "<div class='mcell" + (out ? " out" : "") + (ds === todayStr ? " today" : "") + "' data-date='" + ds + "'>" + inner + "</div>";
+  }
+  $("monthGrid").innerHTML = html;
+  $("monthGrid").querySelectorAll("[data-date]").forEach(el => el.onclick = () => {
+    const d = new Date(el.dataset.date + "T00:00:00");
+    const dow = (d.getDay() + 6) % 7; d.setDate(d.getDate() - dow);
+    weekStart = d;
+    calMode = "week";
+    $("modeWeek").classList.add("on"); $("modeMonth").classList.remove("on");
+    renderCalendar();
+  });
+}
+$("modeWeek").onclick = () => { calMode = "week"; $("modeWeek").classList.add("on"); $("modeMonth").classList.remove("on"); renderCalendar(); };
+$("modeMonth").onclick = () => { calMode = "month"; monthCursor = new Date(weekStart.getFullYear(), weekStart.getMonth(), 1); $("modeMonth").classList.add("on"); $("modeWeek").classList.remove("on"); renderCalendar(); };
+$("prevWeek").onclick = () => { if (calMode === "month") { monthCursor.setMonth(monthCursor.getMonth() - 1); renderMonth(); } else { weekStart.setDate(weekStart.getDate() - 7); renderWeek(); } };
+$("nextWeek").onclick = () => { if (calMode === "month") { monthCursor.setMonth(monthCursor.getMonth() + 1); renderMonth(); } else { weekStart.setDate(weekStart.getDate() + 7); renderWeek(); } };
+$("thisWeek").onclick = () => { const d = new Date(); if (calMode === "month") { monthCursor = new Date(d.getFullYear(), d.getMonth(), 1); renderMonth(); } else { const dow = (d.getDay() + 6) % 7; d.setDate(d.getDate() - dow); d.setHours(0, 0, 0, 0); weekStart = d; renderWeek(); } };
 /* --- ワークアウト（作成・保管・ZWO取り込み） --- */
 async function dbWorkoutsAll() {
   const db = await openDb();
@@ -1260,7 +1394,7 @@ $("ppRemove").onclick = async () => {
 })();
 renderWeek();
 const _renderWeekHook = window.renderAnalysis;
-window.renderAnalysis = async function () { if (_renderWeekHook) await _renderWeekHook(); renderWeek(); renderWorkouts(); };
+window.renderAnalysis = async function () { if (_renderWeekHook) await _renderWeekHook(); renderWeek(); renderWorkouts(); if (window.renderDashboard) window.renderDashboard(); };
 
 /* ================= ページ遷移 ================= */
 let lastPage = "home";
@@ -1270,8 +1404,9 @@ function showPage(name) {
   document.querySelectorAll("#tabbar button").forEach(b => b.classList.toggle("on", b.dataset.nav === name));
   window.scrollTo(0, 0);
   if (name === "analysis" && window.renderAnalysis) window.renderAnalysis();
-  if (name === "calendar") renderWeek();
+  if (name === "calendar") renderCalendar();
   if (name === "workouts") renderWorkouts();
+  if (name === "home" && window.renderDashboard) window.renderDashboard();
 }
 document.querySelectorAll("#tabbar button").forEach(b => b.onclick = () => showPage(b.dataset.nav));
 $("wipeBtn").onclick = async () => {
