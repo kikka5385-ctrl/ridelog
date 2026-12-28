@@ -74,7 +74,7 @@
 </head>
 <body>
 <header>
-  <h1>🚴 RideLog</h1><span class="ver">v1.8（色分けに高割合の例外を追加）</span>
+  <h1>🚴 RideLog</h1><span class="ver">v1.9（色分けに長時間の例外を追加）</span>
 </header>
 <nav id="tabbar">
   <button data-nav="home" class="on">🏠 ホーム</button>
@@ -97,7 +97,7 @@
       <span style="color:#c62828">■</span> 閾値刺激＝Z4以上が15分以上かつ12%以上
       <span style="color:#d96c00">■</span> SST・テンポ刺激＝Z3以上が25分以上かつ25%以上
       <span style="color:#c9a227">■</span> テンポ刺激＝Z3以上が10分以上かつ15%以上。
-      時間が足りなくても割合が非常に高い場合はその段階になります（VO2＝Z5以上が3分以上かつ30%以上、閾値＝Z4以上が5分以上かつ40%以上、SST＝Z3以上が10分以上かつ50%以上、テンポ＝Z3以上が5分以上かつ35%以上）
+      時間が足りなくても割合が非常に高い場合はその段階になります（VO2＝Z5以上が3分以上かつ30%以上、閾値＝Z4以上が5分以上かつ40%以上、SST＝Z3以上が10分以上かつ50%以上、テンポ＝Z3以上が5分以上かつ35%以上）。逆に、絶対時間が充分に長い場合は割合を満たさなくてもその段階になります（VO2＝Z5以上15分、閾値＝Z4以上30分、SST＝Z3以上45分、テンポ＝Z3以上20分）
       <span style="color:#7ba05b">■</span> 低強度（Z2中心）＝それ以外
       <span style="color:#999">■</span> 判定不可＝パワーなし。
       Z2以下の時間は判定に使いません。Z2はエンデュランス目的の走行でも、インターバルの休憩・つなぎでも増えるため、平均の強さで見ると誤判定するからです。休憩が長くても本編が高強度ならその色になり、Z2中心の長いライドは緑のままになります。
@@ -126,7 +126,7 @@
       <span style="color:#c62828">■</span> 閾値刺激＝Z4以上が15分以上かつ12%以上
       <span style="color:#d96c00">■</span> SST・テンポ刺激＝Z3以上が25分以上かつ25%以上
       <span style="color:#c9a227">■</span> テンポ刺激＝Z3以上が10分以上かつ15%以上。
-      時間が足りなくても割合が非常に高い場合はその段階になります（VO2＝Z5以上が3分以上かつ30%以上、閾値＝Z4以上が5分以上かつ40%以上、SST＝Z3以上が10分以上かつ50%以上、テンポ＝Z3以上が5分以上かつ35%以上）
+      時間が足りなくても割合が非常に高い場合はその段階になります（VO2＝Z5以上が3分以上かつ30%以上、閾値＝Z4以上が5分以上かつ40%以上、SST＝Z3以上が10分以上かつ50%以上、テンポ＝Z3以上が5分以上かつ35%以上）。逆に、絶対時間が充分に長い場合は割合を満たさなくてもその段階になります（VO2＝Z5以上15分、閾値＝Z4以上30分、SST＝Z3以上45分、テンポ＝Z3以上20分）
       <span style="color:#7ba05b">■</span> 低強度（Z2中心）＝それ以外
       <span style="color:#999">■</span> 判定不可＝パワーなし。
       Z2以下の時間は判定に使いません。Z2はエンデュランス目的の走行でも、インターバルの休憩・つなぎでも増えるため、平均の強さで見ると誤判定するからです。休憩が長くても本編が高強度ならその色になり、Z2中心の長いライドは緑のままになります。
@@ -769,10 +769,11 @@ function actClass(a) {
   const share = m => m * 60 / total;
   // 通常は「絶対時間＋割合」の両方を満たした段階。ただし割合が非常に高い短時間ライドは、
   // 絶対時間に届かなくても、その割合だけで段階を認める（最低限の絶対時間は必要）。
-  if ((z5p >= 8 && share(z5p) >= 0.08) || (z5p >= 3 && share(z5p) >= 0.30)) return { idx: 4, label: ACT_CLASSES[4].label, color: ACT_CLASSES[4].color };
-  if ((z4p >= 15 && share(z4p) >= 0.12) || (z4p >= 5 && share(z4p) >= 0.40)) return { idx: 3, label: ACT_CLASSES[3].label, color: ACT_CLASSES[3].color };
-  if ((z3p >= 25 && share(z3p) >= 0.25) || (z3p >= 10 && share(z3p) >= 0.50)) return { idx: 2, label: ACT_CLASSES[2].label, color: ACT_CLASSES[2].color };
-  if ((z3p >= 10 && share(z3p) >= 0.15) || (z3p >= 5 && share(z3p) >= 0.35)) return { idx: 1, label: ACT_CLASSES[1].label, color: ACT_CLASSES[1].color };
+  // さらに、絶対時間が充分に長い場合は、割合を満たさなくてもその段階にする（ロングライドの蓄積を拾う）。
+  if ((z5p >= 8 && share(z5p) >= 0.08) || (z5p >= 3 && share(z5p) >= 0.30) || z5p >= 15) return { idx: 4, label: ACT_CLASSES[4].label, color: ACT_CLASSES[4].color };
+  if ((z4p >= 15 && share(z4p) >= 0.12) || (z4p >= 5 && share(z4p) >= 0.40) || z4p >= 30) return { idx: 3, label: ACT_CLASSES[3].label, color: ACT_CLASSES[3].color };
+  if ((z3p >= 25 && share(z3p) >= 0.25) || (z3p >= 10 && share(z3p) >= 0.50) || z3p >= 45) return { idx: 2, label: ACT_CLASSES[2].label, color: ACT_CLASSES[2].color };
+  if ((z3p >= 10 && share(z3p) >= 0.15) || (z3p >= 5 && share(z3p) >= 0.35) || z3p >= 20) return { idx: 1, label: ACT_CLASSES[1].label, color: ACT_CLASSES[1].color };
   return { idx: 0, label: ACT_CLASSES[0].label, color: ACT_CLASSES[0].color };
 }
 function ifColor(v) { return v == null ? "#999" : ACT_CLASSES[v < 0.75 ? 0 : v < 0.85 ? 1 : v < 0.95 ? 2 : v < 1.05 ? 3 : 4].color; }
