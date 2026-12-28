@@ -74,7 +74,7 @@
 </head>
 <body>
 <header>
-  <h1>🚴 RideLog</h1><span class="ver">v2.1（取り込みの再試行と理由表示）</span>
+  <h1>🚴 RideLog</h1><span class="ver">v2.2（取り込みの不具合修正）</span>
 </header>
 <nav id="tabbar">
   <button data-nav="home" class="on">🏠 ホーム</button>
@@ -953,7 +953,7 @@ async function importFromIntervals(manual) {
         if (!buf) throw new Error("ファイル取得不可（" + lastErr + "）");
         const rec = summarize(parseFit(buf), (a.name || "intervals") + ".fit");
         rec.extSource = "intervals:" + aid;
-        const exist = await dbGet(rec.id);
+        const exist = await dbHas(rec.id);
         if (exist) dup++; else { await dbPut(rec); added++; }
         imported.add(aid);
         delete failed[aid];
