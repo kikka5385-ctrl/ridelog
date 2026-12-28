@@ -74,7 +74,7 @@
 </head>
 <body>
 <header>
-  <h1>🚴 RideLog</h1><span class="ver">v2.0（intervals経由の自動取り込み）</span>
+  <h1>🚴 RideLog</h1><span class="ver">v2.1（取り込みの再試行と理由表示）</span>
 </header>
 <nav id="tabbar">
   <button data-nav="home" class="on">🏠 ホーム</button>
@@ -935,18 +935,22 @@ async function importFromIntervals(manual) {
     const imported = icuImportedIds();
     const failed = icuFailedMap();
     const now = Date.now();
-    let added = 0, dup = 0, fail = 0;
+    let added = 0, dup = 0, fail = 0, lastErr = "";
     for (const a of list) {
       const aid = String(a.id);
       if (imported.has(aid)) continue;
-      if (failed[aid] && now - failed[aid] < 7 * 86400000) { fail++; continue; }
+      if (!manual && failed[aid] && now - failed[aid] < 7 * 86400000) { fail++; continue; }
       try {
         let buf = null;
-        for (const suffix of ["/file", "/fit-file"]) {
-          const fr = await fetch("https://intervals.icu/api/v1/activity/" + encodeURIComponent(aid) + suffix, { headers: icuAuth() });
-          if (fr.ok) { buf = await maybeGunzip(await fr.arrayBuffer()); break; }
+        const idForms = /^\d+$/.test(aid) ? [aid, "i" + aid] : [aid];
+        outer: for (const idf of idForms) {
+          for (const suffix of ["/file", "/fit-file"]) {
+            const fr = await fetch("https://intervals.icu/api/v1/activity/" + encodeURIComponent(idf) + suffix, { headers: icuAuth() });
+            if (fr.ok) { buf = await maybeGunzip(await fr.arrayBuffer()); break outer; }
+            lastErr = "HTTP " + fr.status;
+          }
         }
-        if (!buf) throw new Error("ファイル取得不可");
+        if (!buf) throw new Error("ファイル取得不可（" + lastErr + "）");
         const rec = summarize(parseFit(buf), (a.name || "intervals") + ".fit");
         rec.extSource = "intervals:" + aid;
         const exist = await dbGet(rec.id);
@@ -954,13 +958,13 @@ async function importFromIntervals(manual) {
         imported.add(aid);
         delete failed[aid];
       } catch (e) {
-        failed[aid] = now; fail++;
+        failed[aid] = now; fail++; lastErr = e.message;
       }
     }
     localStorage.setItem("ridelog.icuImported", JSON.stringify([...imported]));
     localStorage.setItem("ridelog.icuFailed", JSON.stringify(failed));
     localStorage.setItem("ridelog.icuImportLastRun", new Date().toISOString());
-    const msg = "前回取り込み：" + new Date().toLocaleString("ja-JP") + "（新規 " + added + "件・既存 " + dup + "件・取得不可 " + fail + "件）";
+    const msg = "前回取り込み：" + new Date().toLocaleString("ja-JP") + "（新規 " + added + "件・既存 " + dup + "件・取得不可 " + fail + "件）" + (fail && lastErr ? " 取得不可の理由：" + lastErr : "");
     st.textContent = msg;
     if (added) { toast("アクティビティを " + added + " 件取り込みました"); renderList(); if (window.renderDashboard) window.renderDashboard(); if (window.renderAnalysis) window.renderAnalysis(); }
     else if (manual) toast("新しいアクティビティはありませんでした（取得不可 " + fail + "件）");
