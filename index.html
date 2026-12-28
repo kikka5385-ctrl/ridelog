@@ -2,13 +2,13 @@
 <html lang="ja">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#3c6e1f">
 <title>RideLog</title>
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🚴</text></svg>">
 <style>
-  :root { --green:#3c6e1f; --line:#ddd; --mut:#666; --bg:#f7f7f4; }
+  :root { --green:#3c6e1f; --green-d:#2e5316; --line:#ddd; --mut:#666; --bg:#f7f7f4; }
   * { box-sizing: border-box; }
   body { margin:0; font-family: system-ui, -apple-system, "Hiragino Sans", sans-serif; background:var(--bg); color:#222; }
   header { background:var(--green); color:#fff; padding:10px 14px; display:flex; align-items:center; gap:10px; position:sticky; top:0; z-index:5; }
@@ -49,9 +49,9 @@
   /* ページ分割・ナビ・レスポンシブ */
   .page { display:none; }
   .page.on { display:block; }
-  #tabbar { position:fixed; left:0; right:0; bottom:0; background:var(--green-d); display:flex; z-index:60; }
-  #tabbar button { flex:1; background:none; border:none; color:#cfe3c0; padding:10px 2px calc(10px + env(safe-area-inset-bottom)); font-size:12px; cursor:pointer; }
-  #tabbar button.on { color:#fff; font-weight:700; box-shadow:inset 0 2px 0 #fff; }
+  #tabbar { position:fixed; left:0; right:0; bottom:0; background:var(--green-d); display:flex; z-index:1000; transform:translateZ(0); will-change:transform; box-shadow:0 -1px 6px rgba(0,0,0,.25); }
+  #tabbar button { flex:1; background:none; border:none; color:rgba(255,255,255,.78); font-weight:600; padding:10px 2px calc(10px + env(safe-area-inset-bottom)); font-size:12px; cursor:pointer; }
+  #tabbar button.on { color:#fff; font-weight:800; box-shadow:inset 0 2px 0 #fff; }
   body { padding-bottom:60px; }
   @media (min-width: 900px) {
     #tabbar { top:0; bottom:0; right:auto; width:188px; flex-direction:column; justify-content:flex-start; padding-top:76px; }
@@ -67,7 +67,7 @@
 </head>
 <body>
 <header>
-  <h1>🚴 RideLog</h1><span class="ver">v0.9（ページ分割 第1段）</span>
+  <h1>🚴 RideLog</h1><span class="ver">v0.10（表示まわりの修正）</span>
 </header>
 <nav id="tabbar">
   <button data-nav="home" class="on">🏠 ホーム</button>
@@ -78,20 +78,6 @@
 </nav>
 <main>
 <section class="page on" data-page="home">
-  <div class="card">
-    <h2>FIT取り込み</h2>
-    <div id="drop">
-      .fit / .fit.gz をここにドロップするか<br>
-      <button id="pick" style="margin-top:8px">FITファイルを選ぶ（複数可）</button>
-      <input type="file" id="files" accept=".fit,.gz" multiple class="hidden">
-    </div>
-    <div id="prog" class="hidden" style="margin-top:10px">
-      <progress id="progBar" max="100" value="0"></progress>
-      <div class="meta" id="progText"></div>
-    </div>
-    <div class="meta" id="importResult" style="margin-top:8px"></div>
-  </div>
-
 </section>
 <section class="page" data-page="calendar">
   <div class="card" id="planCard">
@@ -104,7 +90,7 @@
       </span>
       <b id="weekLabel"></b>
     </div>
-    <div class="grid" id="weekGrid" style="grid-template-columns:repeat(7,1fr); margin-top:10px"></div>
+    <div id="weekGrid" style="margin-top:10px"></div>
     <div class="meta" style="margin-top:6px">日付をクリックすると、ワークアウトを配置できます。実績がある日は ✓ と実績TSSが出ます。</div>
   </div>
 
@@ -213,6 +199,19 @@
 
 </section>
 <section class="page" data-page="settings">
+  <div class="card">
+    <h2>FIT取り込み</h2>
+    <div id="drop">
+      .fit / .fit.gz をここにドロップするか<br>
+      <button id="pick" style="margin-top:8px">FITファイルを選ぶ（複数可）</button>
+      <input type="file" id="files" accept=".fit,.gz" multiple class="hidden">
+    </div>
+    <div id="prog" class="hidden" style="margin-top:10px">
+      <progress id="progBar" max="100" value="0"></progress>
+      <div class="meta" id="progText"></div>
+    </div>
+    <div class="meta" id="importResult" style="margin-top:8px"></div>
+  </div>
   <div class="card">
     <h2>FTP設定</h2>
     <div class="row">
@@ -716,7 +715,7 @@ window.renderAnalysis = async function () {
 function drawLineChart(canvas, seriesList, days) {
   const c = canvas; if (!c || !c.clientWidth) return;
   const dpr = window.devicePixelRatio || 1;
-  const w = c.clientWidth, h = Number(c.getAttribute("height")) || 160;
+  const w = c.clientWidth, h = Number(c.dataset.baseH || (c.dataset.baseH = c.getAttribute("height") || 160));
   c.width = w * dpr; c.height = h * dpr;
   const ctx = c.getContext("2d"); ctx.scale(dpr, dpr);
   ctx.clearRect(0, 0, w, h);
@@ -990,7 +989,7 @@ async function renderWeek() {
   const acts = await dbAll();
   const planMap = {}; plans.forEach(p => planMap[p.date] = p);
   const actMap = {};
-  acts.forEach(a => { if (!actMap[a.date]) actMap[a.date] = { n: 0, tss: 0 }; actMap[a.date].n++; actMap[a.date].tss += a.tss || 0; });
+  acts.forEach(a => { if (!actMap[a.date]) actMap[a.date] = { n: 0, tss: 0, items: [] }; actMap[a.date].n++; actMap[a.date].tss += a.tss || 0; actMap[a.date].items.push(a); });
   const end = new Date(weekStart); end.setDate(end.getDate() + 6);
   $("weekLabel").textContent = fmtDate(Math.floor(weekStart.getTime() / 1000)) + " 〜 " + fmtDate(Math.floor(end.getTime() / 1000));
   const names = ["月", "火", "水", "木", "金", "土", "日"];
@@ -1000,16 +999,24 @@ async function renderWeek() {
     const ds = fmtDate(Math.floor(d.getTime() / 1000));
     const p = planMap[ds], a = actMap[ds];
     const isToday = ds === fmtDate(Math.floor(Date.now() / 1000));
-    let inner = "<b>" + (d.getMonth() + 1) + "/" + d.getDate() + "（" + names[i] + "）</b>";
+    let inner = "<div class='row' style='justify-content:space-between'><b>" + (d.getMonth() + 1) + "/" + d.getDate() + "（" + names[i] + "）</b>" + (isToday ? "<span class='chip on' style='cursor:default'>今日</span>" : "") + "</div>";
     if (p) {
       const tot = planTotals(p.steps || [], getFtp());
       wkPlanTss += tot.tss || 0;
-      inner += "<div style='font-size:12px; margin-top:4px'>" + escapeHtml(p.title || "計画") + "<br><span class='meta'>" + fmtDur(tot.dur) + " / 推定TSS " + (tot.tss != null ? tot.tss : "-") + "</span></div>";
+      const lines = (p.text || "").split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+      const excerpt = lines.slice(0, 3).join(" ／ ") + (lines.length > 3 ? " …（全" + lines.length + "行）" : "");
+      inner += "<div style='margin-top:6px'><b>" + escapeHtml(p.title || "計画") + "</b> <span class='meta'>" + fmtDur(tot.dur) + " / 推定NP " + (tot.np != null ? tot.np + "W" : "-") + " / 推定TSS " + (tot.tss != null ? tot.tss : "-") + "</span>"
+        + (excerpt ? "<div class='meta' style='margin-top:2px'>" + escapeHtml(excerpt) + "</div>" : "") + "</div>";
+    } else {
+      inner += "<div class='meta' style='margin-top:6px'>計画なし（クリックで配置）</div>";
     }
-    if (a) { wkActTss += a.tss; inner += "<div style='font-size:12px; color:var(--green); margin-top:4px'>✓ 実績TSS " + Math.round(a.tss) + "（" + a.n + "件）</div>"; }
-    html += "<div data-date='" + ds + "' style='border:1px solid " + (isToday ? "var(--green)" : "var(--line)") + "; border-radius:6px; padding:7px; min-height:86px; cursor:pointer; background:" + (isToday ? "#f2f7ea" : "#fff") + "'>" + inner + "</div>";
+    if (a) {
+      wkActTss += a.tss;
+      inner += a.items.map(x => "<div style='font-size:13px; color:var(--green); margin-top:5px'>✓ 実績：" + (x.distM != null ? (x.distM / 1000).toFixed(1) + "km ／ " : "") + fmtDur(x.durSec) + " ／ NP " + (x.np != null ? x.np + "W" : "-") + " ／ TSS " + (x.tss != null ? Math.round(x.tss) : "-") + "</div>").join("");
+    }
+    html += "<div data-date='" + ds + "' style='border:1px solid " + (isToday ? "var(--green)" : "var(--line)") + "; border-radius:6px; padding:9px 10px; margin-bottom:8px; cursor:pointer; background:" + (isToday ? "#f2f7ea" : "#fff") + "'>" + inner + "</div>";
   }
-  html += "<div class='meta' style='grid-column:1/-1'>週合計：計画TSS " + Math.round(wkPlanTss) + " / 実績TSS " + Math.round(wkActTss) + "</div>";
+  html += "<div class='meta'>週合計：計画TSS " + Math.round(wkPlanTss) + " / 実績TSS " + Math.round(wkActTss) + "</div>";
   $("weekGrid").innerHTML = html;
   $("weekGrid").querySelectorAll("[data-date]").forEach(el => el.onclick = () => openPlanEditor(el.dataset.date));
 }
