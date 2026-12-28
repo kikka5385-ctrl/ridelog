@@ -74,7 +74,7 @@
 </head>
 <body>
 <header>
-  <h1>🚴 RideLog</h1><span class="ver">v1.3（CTL図の軸まわり）</span>
+  <h1>🚴 RideLog</h1><span class="ver">v1.4（端末間同期）</span>
 </header>
 <nav id="tabbar">
   <button data-nav="home" class="on">🏠 ホーム</button>
@@ -290,6 +290,20 @@
     <div class="meta" style="margin-top:6px">アクティビティ・計画・ワークアウト・FTPと体重の履歴をまとめてJSONで書き出し／読み込みします（旧形式のバックアップも読み込み可）。</div>
   </div>
   <div class="card">
+    <h2>同期（端末間で自動）</h2>
+    <div class="meta">Google Apps Script の窓口を使って、PCとスマホでデータを自動同期します（tanto-note と同じ仕組み）。窓口のURLと合言葉はこの端末の中だけに保存されます。設定すると、アプリを開いたときに新しいデータを受け取り、変更は少し置いてから自動で送ります。</div>
+    <div class="row" style="margin-top:8px">
+      <input type="text" id="syncUrl" placeholder="同期窓口のURL（https://script.google.com/...）" style="width:340px">
+    </div>
+    <div class="row" style="margin-top:6px">
+      <input type="password" id="syncToken" placeholder="合言葉" style="width:180px">
+      <button class="sub" id="saveSyncBtn">保存</button>
+      <button id="pushSyncBtn">今すぐ送る</button>
+      <button class="sub" id="pullSyncBtn">今すぐ受け取る</button>
+    </div>
+    <div class="meta" id="syncStatus" style="margin-top:6px"></div>
+  </div>
+  <div class="card">
     <h2>データの全消去</h2>
     <div class="row">
       <button class="danger" id="wipeBtn">すべてのデータを消去する</button>
@@ -314,7 +328,7 @@ function fmtDate(ts) { const d = new Date(ts * 1000); return d.getFullYear() + "
 function fmtDateTime(ts) { const d = new Date(ts * 1000); return fmtDate(ts) + " " + String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0"); }
 function getFtp() { return Number(localStorage.getItem("ridelog.ftp")) || 243; }
 $("ftp").value = getFtp();
-$("saveFtp").onclick = () => { const v = Number($("ftp").value); if (v >= 50 && v <= 600) { localStorage.setItem("ridelog.ftp", v); toast("FTPを " + v + "W に設定しました"); } };
+$("saveFtp").onclick = () => { const v = Number($("ftp").value); if (v >= 50 && v <= 600) { localStorage.setItem("ridelog.ftp", v); markSyncDirty(); toast("FTPを " + v + "W に設定しました"); } };
 
 /* ================= FITパーサー（検証済み：ベースタイプは下位5ビットで読む） ================= */
 const BASE_SIZE = { 0:1, 1:1, 2:1, 3:2, 4:2, 5:4, 6:4, 7:1, 8:4, 9:8, 10:1, 11:2, 12:4, 13:1, 14:8, 15:8, 16:8 };
@@ -515,14 +529,14 @@ async function dbPut(item) {
   const db = await openDb();
   return new Promise((res, rej) => {
     const rq = db.transaction("activities", "readwrite").objectStore("activities").put(item);
-    rq.onsuccess = () => res(); rq.onerror = () => rej(rq.error);
+    rq.onsuccess = () => { markSyncDirty(); res(); }; rq.onerror = () => rej(rq.error);
   });
 }
 async function dbDel(id) {
   const db = await openDb();
   return new Promise((res, rej) => {
     const rq = db.transaction("activities", "readwrite").objectStore("activities").delete(id);
-    rq.onsuccess = () => res(); rq.onerror = () => rej(rq.error);
+    rq.onsuccess = () => { markSyncDirty(); res(); }; rq.onerror = () => rej(rq.error);
   });
 }
 async function dbHas(id) {
@@ -843,13 +857,32 @@ if (getIntervalsKey()) {
 }
 
 /* ================= バックアップ ================= */
-$("exportBtn").onclick = async () => {
-  const payload = {
+async function buildPayload() {
+  return {
     app: "ridelog", version: 2, exportedAt: new Date().toISOString(),
     activities: await dbAll(), plans: await dbPlansAll(), workouts: await dbWorkoutsAll(),
     ftp: localStorage.getItem("ridelog.ftp"),
     ftpHistory: getHist("ridelog.ftpHistory"), weightHistory: getHist("ridelog.weightHistory")
   };
+}
+let syncApplying = false;
+async function applyPayload(data) {
+  if (!data || !Array.isArray(data.activities)) throw new Error("形式が違います");
+  syncApplying = true;
+  try {
+    let added = 0;
+    for (const item of data.activities) { if (!(await dbHas(item.id))) { await dbPut(item); added++; } }
+    let extra = "";
+    if (Array.isArray(data.plans)) { for (const p of data.plans) await dbPlanPut(p); extra += "・計画 " + data.plans.length + "件"; }
+    if (Array.isArray(data.workouts)) { for (const w of data.workouts) await dbWorkoutPut(w); extra += "・ワークアウト " + data.workouts.length + "件"; }
+    if (data.ftp) { localStorage.setItem("ridelog.ftp", data.ftp); $("ftp").value = data.ftp; }
+    if (Array.isArray(data.ftpHistory)) setHist("ridelog.ftpHistory", data.ftpHistory);
+    if (Array.isArray(data.weightHistory)) setHist("ridelog.weightHistory", data.weightHistory);
+    return { added: added, extra: extra };
+  } finally { syncApplying = false; }
+}
+$("exportBtn").onclick = async () => {
+  const payload = await buildPayload();
   const blob = new Blob([JSON.stringify(payload, null, 1)], { type: "application/json" });
   const a = document.createElement("a");
   a.href = URL.createObjectURL(blob); a.download = "ridelog_backup.json"; a.click();
@@ -862,19 +895,92 @@ $("jsonFile").onchange = async () => {
   if (!f) return;
   try {
     const data = JSON.parse(await f.text());
-    if (!data || !Array.isArray(data.activities)) throw new Error("形式が違います");
-    let added = 0;
-    for (const item of data.activities) { if (!(await dbHas(item.id))) { await dbPut(item); added++; } }
-    let extra = "";
-    if (Array.isArray(data.plans)) { for (const p of data.plans) await dbPlanPut(p); extra += "・計画 " + data.plans.length + "件"; }
-    if (Array.isArray(data.workouts)) { for (const w of data.workouts) await dbWorkoutPut(w); extra += "・ワークアウト " + data.workouts.length + "件"; }
-    if (data.ftp) { localStorage.setItem("ridelog.ftp", data.ftp); $("ftp").value = data.ftp; }
-    if (Array.isArray(data.ftpHistory)) setHist("ridelog.ftpHistory", data.ftpHistory);
-    if (Array.isArray(data.weightHistory)) setHist("ridelog.weightHistory", data.weightHistory);
-    toast("バックアップから " + added + "件を追加しました" + extra);
+    const r = await applyPayload(data);
+    toast("バックアップから " + r.added + "件を追加しました" + r.extra);
     renderList();
   } catch (e) { toast("読み込み失敗: " + e.message); }
 };
+
+/* ================= 同期（Google Apps Script） ================= */
+let syncPushTimer = null, syncBusy = false;
+function markSyncDirty() {
+  if (syncApplying) return;
+  localStorage.setItem("ridelog.syncDirty", "1");
+  localStorage.setItem("ridelog.syncLocalAt", new Date().toISOString());
+  if (syncPushTimer) clearTimeout(syncPushTimer);
+  syncPushTimer = setTimeout(() => pushSync(false), 8000);
+}
+function getSyncCfg() {
+  const url = localStorage.getItem("ridelog.syncUrl") || "";
+  const token = localStorage.getItem("ridelog.syncToken") || "";
+  return url && token ? { url: url, token: token } : null;
+}
+function syncSetStatus(msg) { const el = $("syncStatus"); if (el) el.textContent = msg; }
+async function pushSync(manual) {
+  const cfg = getSyncCfg();
+  if (!cfg || syncBusy) { if (manual && !cfg) toast("先に同期のURLと合言葉を保存してください"); return; }
+  syncBusy = true;
+  try {
+    const payload = await buildPayload();
+    const res = await fetch(cfg.url + "?token=" + encodeURIComponent(cfg.token), { method: "POST", body: JSON.stringify(payload) });
+    const j = await res.json();
+    if (!j.ok) throw new Error(j.error || ("HTTP " + res.status));
+    localStorage.setItem("ridelog.syncDirty", "");
+    localStorage.setItem("ridelog.syncRemoteAt", payload.exportedAt);
+    syncSetStatus("最終同期：" + payload.exportedAt.replace("T", " ").slice(0, 19) + "（送信済み）");
+    if (manual) toast("同期に送信しました");
+  } catch (e) {
+    syncSetStatus("送信に失敗しました（" + e.message + "）。URLと合言葉を確認してください。");
+    if (manual) toast("同期の送信に失敗しました: " + e.message);
+  } finally { syncBusy = false; }
+}
+async function pullSync(manual) {
+  const cfg = getSyncCfg();
+  if (!cfg || syncBusy) { if (manual && !cfg) toast("先に同期のURLと合言葉を保存してください"); return; }
+  syncBusy = true;
+  try {
+    const mres = await fetch(cfg.url + "?token=" + encodeURIComponent(cfg.token) + "&meta=1");
+    const meta = await mres.json();
+    if (meta.error) throw new Error(meta.error);
+    if (!meta.exists) { if (manual) toast("同期先にまだデータがありません"); return; }
+    const remoteAt = meta.exportedAt || "";
+    const knownAt = localStorage.getItem("ridelog.syncRemoteAt") || "";
+    if (!manual && remoteAt && remoteAt <= knownAt) return;
+    const localAt = localStorage.getItem("ridelog.syncLocalAt") || "";
+    if (localStorage.getItem("ridelog.syncDirty") && localAt && remoteAt && localAt > remoteAt) {
+      if (manual) toast("この端末の変更がまだ送られていません。先に「今すぐ送る」を押してください");
+      return;
+    }
+    const res = await fetch(cfg.url + "?token=" + encodeURIComponent(cfg.token));
+    const data = await res.json();
+    if (data.error) throw new Error(data.error);
+    const r = await applyPayload(data);
+    localStorage.setItem("ridelog.syncRemoteAt", data.exportedAt || remoteAt);
+    syncSetStatus("最終同期：" + (data.exportedAt || remoteAt).replace("T", " ").slice(0, 19) + "（受信済み）");
+    if (manual || r.added) toast("同期から受け取りました（新規 " + r.added + "件" + r.extra + "）");
+    renderList();
+  } catch (e) {
+    syncSetStatus("受信に失敗しました（" + e.message + "）。URLと合言葉を確認してください。");
+    if (manual) toast("同期の受信に失敗しました: " + e.message);
+  } finally { syncBusy = false; }
+}
+$("saveSyncBtn").onclick = () => {
+  const url = $("syncUrl").value.trim(), token = $("syncToken").value.trim();
+  if (url) localStorage.setItem("ridelog.syncUrl", url); else localStorage.removeItem("ridelog.syncUrl");
+  if (token) localStorage.setItem("ridelog.syncToken", token); else localStorage.removeItem("ridelog.syncToken");
+  toast(url && token ? "同期設定を保存しました" : "同期設定を消しました");
+  if (url && token) { pullSync(false); }
+};
+$("pushSyncBtn").onclick = () => pushSync(true);
+$("pullSyncBtn").onclick = () => pullSync(true);
+if (getSyncCfg()) {
+  $("syncUrl").value = localStorage.getItem("ridelog.syncUrl") || "";
+  $("syncToken").value = localStorage.getItem("ridelog.syncToken") || "";
+  const last = localStorage.getItem("ridelog.syncRemoteAt");
+  if (last) syncSetStatus("最終同期：" + last.replace("T", " ").slice(0, 19));
+  setTimeout(() => pullSync(false), 1500);
+  if (localStorage.getItem("ridelog.syncDirty")) setTimeout(() => pushSync(false), 6000);
+}
 
 /* ================= 分析（CTL/ATL/TSB・週次・ベスト・体重/FTP） ================= */
 let aPeriodDays = 365;
@@ -898,7 +1004,7 @@ function computeFitness(daily, firstDate, todayStr) {
   return out;
 }
 function getHist(key) { try { return JSON.parse(localStorage.getItem(key)) || []; } catch (e) { return []; } }
-function setHist(key, arr) { localStorage.setItem(key, JSON.stringify(arr)); }
+function setHist(key, arr) { localStorage.setItem(key, JSON.stringify(arr)); markSyncDirty(); }
 function ftpAt(dateStr) {
   const hist = getHist("ridelog.ftpHistory").filter(h => h.date <= dateStr).sort((a, b) => a.date < b.date ? -1 : 1);
   return hist.length ? hist[hist.length - 1].ftp : getFtp();
@@ -1184,14 +1290,14 @@ async function dbPlanPut(plan) {
   const db = await openDb();
   return new Promise((res, rej) => {
     const rq = db.transaction("plans", "readwrite").objectStore("plans").put(plan);
-    rq.onsuccess = () => res(); rq.onerror = () => rej(rq.error);
+    rq.onsuccess = () => { markSyncDirty(); res(); }; rq.onerror = () => rej(rq.error);
   });
 }
 async function dbPlanDel(date) {
   const db = await openDb();
   return new Promise((res, rej) => {
     const rq = db.transaction("plans", "readwrite").objectStore("plans").delete(date);
-    rq.onsuccess = () => res(); rq.onerror = () => rej(rq.error);
+    rq.onsuccess = () => { markSyncDirty(); res(); }; rq.onerror = () => rej(rq.error);
   });
 }
 const ZONE_PCT = { Z1: 45, Z2: 65, Z3: 83, Z4: 98, Z5: 113, Z6: 135, Z7: 160 };
@@ -1421,14 +1527,14 @@ async function dbWorkoutPut(w) {
   const db = await openDb();
   return new Promise((res, rej) => {
     const rq = db.transaction("workouts", "readwrite").objectStore("workouts").put(w);
-    rq.onsuccess = () => res(); rq.onerror = () => rej(rq.error);
+    rq.onsuccess = () => { markSyncDirty(); res(); }; rq.onerror = () => rej(rq.error);
   });
 }
 async function dbWorkoutDel(id) {
   const db = await openDb();
   return new Promise((res, rej) => {
     const rq = db.transaction("workouts", "readwrite").objectStore("workouts").delete(id);
-    rq.onsuccess = () => res(); rq.onerror = () => rej(rq.error);
+    rq.onsuccess = () => { markSyncDirty(); res(); }; rq.onerror = () => rej(rq.error);
   });
 }
 function fmtDurText(sec) {
