@@ -91,7 +91,7 @@
 </head>
 <body>
 <header>
-  <h1>🚴 RideLog</h1><span class="ver">v3.6（パワーカーブもタッチ対応）</span>
+  <h1>🚴 RideLog</h1><span class="ver">v3.7（パワーカーブ比較と連続読み取り）</span>
 </header>
 <nav id="tabbar">
   <button data-nav="home" class="on">🏠 ホーム</button>
@@ -258,6 +258,7 @@
     <h2 style="margin-top:14px">パワーベスト（この記録）</h2>
     <div id="dMmp"></div>
     <h2 style="margin-top:14px">パワーカーブ（この記録）</h2>
+    <div class="row" style="margin-top:4px"><span class="meta">過去のベストと比較：</span><select id="pcCompareSel"><option value="0">なし</option><option value="4">過去4週間</option><option value="8">過去8週間</option><option value="12">過去12週間</option><option value="26">過去26週間</option><option value="52">過去52週間</option><option value="-1">全期間</option></select><span class="meta">（この記録より前のベストを薄く重ねます）</span></div>
     <canvas id="powerCurve" height="180" style="width:100%; display:block"></canvas>
     <div class="meta" id="powerCurveTip">横軸は時間（対数）、縦軸はその時間での最大平均パワーです（Stravaのパワーカーブと同じ見方）。</div>
   </div>
@@ -810,6 +811,7 @@ async function showDetail(id) {
   currentId = id;
   const a = detailItem;
   window._wbal = null; window._wbalFor = null; window._cumDist = null; window._cumDistFor = null;
+  window._pcAll = all; window._pcHi = null; window._pcHiFor = null; window._pcComparePts = undefined;
   $("dTitle").textContent = a.date + " の記録";
   const inten = intensityOf(a);
   const stats = [
@@ -878,7 +880,12 @@ async function showDetail(id) {
     pc.style.touchAction = "pan-y";
     const handler = e => powerCurvePointer(a, e);
     pc.onpointermove = handler; pc.onpointerdown = handler;
-    pc.onpointerleave = () => { drawPowerCurve(a); };
+    pc.onpointerleave = () => { /* 離しても最後に触れていた数値を残す */ };
+  }
+  const pcSel = $("pcCompareSel");
+  if (pcSel) {
+    pcSel.value = localStorage.getItem("ridelog.pcCompareWeeks") || "12";
+    pcSel.onchange = () => { localStorage.setItem("ridelog.pcCompareWeeks", pcSel.value); window._pcComparePts = undefined; drawPowerCurve(a); };
   }
 }
 $("backBtn").onclick = () => { showPage(lastPage); renderList(); };
@@ -989,7 +996,41 @@ function drawStackCharts(a, hiIdx) {
 }
 
 /* ---- パワーカーブ（この記録の中での最大平均パワーの推移） ---- */
-function drawPowerCurve(a, hiSec) {
+const PC_CAND = [5, 10, 15, 30, 45, 60, 90, 120, 180, 300, 450, 600, 900, 1200, 1800, 2700, 3600, 5400, 7200, 10800];
+function pcCompareOthers(a, weeks) {
+  const all = window._pcAll || [];
+  let cutoff = null;
+  if (weeks > 0) { const d = new Date(a.date + "T00:00:00"); d.setDate(d.getDate() - weeks * 7); cutoff = fmtDate(Math.floor(d.getTime() / 1000)); }
+  return all.filter(x => x.id !== a.id && x.start < a.start && (!cutoff || x.date >= cutoff) && x.series && x.series.power && x.series.power.some(v => v != null));
+}
+function computeCompareCurve(a) {
+  const weeks = Number(localStorage.getItem("ridelog.pcCompareWeeks") || "12");
+  if (!weeks) return null;
+  const others = pcCompareOthers(a, weeks);
+  if (!others.length) return null;
+  const pts = [];
+  for (const sec of PC_CAND) {
+    if (sec > (a.durSec || 0)) break;
+    let best = null;
+    for (const o of others) { if ((o.durSec || 0) < sec) continue; const v = bestPowerFromSeries(o, sec); if (v != null && (best == null || v > best)) best = v; }
+    if (best != null) pts.push({ sec: sec, v: best });
+  }
+  return pts.length >= 2 ? pts : null;
+}
+function compareAt(pts, sec) {
+  if (!pts || !pts.length) return null;
+  if (sec <= pts[0].sec) return pts[0].v;
+  if (sec >= pts[pts.length - 1].sec) return pts[pts.length - 1].v;
+  for (let i = 1; i < pts.length; i++) {
+    if (pts[i].sec >= sec) {
+      const p0 = pts[i - 1], p1 = pts[i];
+      const t = (Math.log(sec) - Math.log(p0.sec)) / Math.max(0.001, Math.log(p1.sec) - Math.log(p0.sec));
+      return Math.round(p0.v + (p1.v - p0.v) * t);
+    }
+  }
+  return null;
+}
+function drawPowerCurve(a) {
   const c = $("powerCurve"); if (!c) return;
   const dpr = window.devicePixelRatio || 1;
   const w = c.clientWidth || 600, H = 180;
@@ -997,15 +1038,20 @@ function drawPowerCurve(a, hiSec) {
   const ctx = c.getContext("2d"); ctx.scale(dpr, dpr);
   ctx.clearRect(0, 0, w, H);
   if (!a.series || !a.series.power || !a.series.power.some(v => v != null)) { $("powerCurveTip").textContent = "時系列データがないため、パワーカーブは作れません。"; return; }
-  const cand = [5, 10, 15, 30, 45, 60, 90, 120, 180, 300, 450, 600, 900, 1200, 1800, 2700, 3600, 5400, 7200, 10800];
   const durMax = a.durSec || 0;
+  // 標準の区切り＋対数間隔の細かい点で、なめらかなカーブにする
+  const secSet = new Set(PC_CAND.filter(sec => sec <= durMax));
+  if (durMax > 10) { for (let i = 0; i <= 24; i++) secSet.add(Math.round(Math.exp(Math.log(5) + (Math.log(durMax) - Math.log(5)) * i / 24))); }
   const pts = [];
-  for (const sec of cand) { if (sec > durMax) break; const v = bestPowerFromSeries(a, sec); if (v != null) pts.push({ sec: sec, v: v }); }
+  for (const sec of [...secSet].sort((x, y) => x - y)) { const v = bestPowerFromSeries(a, sec); if (v != null) pts.push({ sec: sec, v: v }); }
   if (pts.length < 2) { $("powerCurveTip").textContent = "記録が短いため、パワーカーブは作れません。"; return; }
   window._pcPts = pts; window._pcFor = a.id;
+  if (window._pcComparePts === undefined) window._pcComparePts = computeCompareCurve(a);
+  const cmp = window._pcComparePts;
   const LP = 40, RP = 8, TP = 8, BP = 18, pw = w - LP - RP, ph = H - TP - BP;
   const lmin = Math.log(pts[0].sec), lmax = Math.log(pts[pts.length - 1].sec);
-  const vmax = Math.max.apply(null, pts.map(p => p.v)) * 1.1 || 1;
+  const allVals = pts.map(p => p.v).concat(cmp ? cmp.map(p => p.v) : []);
+  const vmax = Math.max.apply(null, allVals) * 1.1 || 1;
   const xOf = sec => LP + (Math.log(sec) - lmin) / Math.max(0.001, lmax - lmin) * pw;
   const yOf = v => TP + (1 - v / vmax) * ph;
   ctx.font = "9px sans-serif";
@@ -1016,21 +1062,32 @@ function drawPowerCurve(a, hiSec) {
     ctx.fillStyle = "#777"; ctx.textAlign = "right"; ctx.fillText(String(Math.round(v)), LP - 4, y + 3);
   }
   ctx.fillStyle = "#999"; ctx.textAlign = "center";
-  for (const p of pts) if ([5, 30, 60, 300, 1200, 3600].includes(p.sec)) ctx.fillText(p.sec < 60 ? p.sec + "s" : (p.sec / 60) + "m", xOf(p.sec), H - 4);
+  for (const sec of [5, 30, 60, 300, 1200, 3600]) if (sec <= pts[pts.length - 1].sec) ctx.fillText(sec < 60 ? sec + "s" : (sec / 60) + "m", xOf(sec), H - 4);
+  // 過去ベスト（薄く、後ろ）
+  if (cmp) {
+    ctx.beginPath();
+    cmp.forEach((p, i) => { const px = xOf(p.sec), py = yOf(p.v); i ? ctx.lineTo(px, py) : ctx.moveTo(px, py); });
+    ctx.strokeStyle = "rgba(140,140,140,.55)"; ctx.lineWidth = 2.2; ctx.stroke();
+  }
+  // この記録のカーブ
   ctx.beginPath();
   pts.forEach((p, i) => { const px = xOf(p.sec), py = yOf(p.v); i ? ctx.lineTo(px, py) : ctx.moveTo(px, py); });
   ctx.strokeStyle = "#3c6e1f"; ctx.lineWidth = 1.6; ctx.stroke();
-  pts.forEach(p => { ctx.beginPath(); ctx.arc(xOf(p.sec), yOf(p.v), 2.4, 0, Math.PI * 2); ctx.fillStyle = "#3c6e1f"; ctx.fill(); });
-  const hi = hiSec != null ? pts.reduce((best, p) => Math.abs(Math.log(p.sec) - Math.log(hiSec)) < Math.abs(Math.log(best.sec) - Math.log(hiSec)) ? p : best, pts[0]) : null;
+  pts.forEach(p => { ctx.beginPath(); ctx.arc(xOf(p.sec), yOf(p.v), 2.2, 0, Math.PI * 2); ctx.fillStyle = "#3c6e1f"; ctx.fill(); });
+  const hi = (window._pcHiFor === a.id && window._pcHi) ? window._pcHi : null;
+  const fmtSec = sec => sec < 60 ? sec + "秒" : (sec % 60 === 0 ? (sec / 60) + "分" : Math.floor(sec / 60) + "分" + (sec % 60) + "秒");
   if (hi) {
     const px = xOf(hi.sec);
     ctx.beginPath(); ctx.moveTo(px, TP); ctx.lineTo(px, TP + ph);
     ctx.strokeStyle = "rgba(60,60,60,.65)"; ctx.lineWidth = 1; ctx.setLineDash([4, 3]); ctx.stroke(); ctx.setLineDash([]);
     ctx.beginPath(); ctx.arc(px, yOf(hi.v), 5, 0, Math.PI * 2);
     ctx.fillStyle = "#3c6e1f"; ctx.fill(); ctx.strokeStyle = "#fff"; ctx.lineWidth = 1.5; ctx.stroke();
-    $("powerCurveTip").textContent = "▶ " + (hi.sec < 60 ? hi.sec + "秒" : (hi.sec / 60) + "分") + "：最大平均パワー " + hi.v + "W（FTP比 " + Math.round(hi.v / (a.ftpUsed || getFtp()) * 100) + "%）";
+    const cv = compareAt(cmp, hi.sec);
+    $("powerCurveTip").textContent = "▶ " + fmtSec(hi.sec) + "：最大平均パワー " + hi.v + "W（FTP比 " + Math.round(hi.v / (a.ftpUsed || getFtp()) * 100) + "%）"
+      + (cv != null ? " ／ 過去ベスト " + cv + "W（差 " + (hi.v - cv >= 0 ? "+" : "") + (hi.v - cv) + "W）" : "");
   } else {
-    $("powerCurveTip").textContent = "横軸は時間（対数）、縦軸はその時間での最大平均パワーです。カーブに触れる／マウスを合わせると、その時間の値が出ます。" + pts.map(p => (p.sec < 60 ? p.sec + "秒" : (p.sec / 60) + "分") + " " + p.v + "W").join(" ／ ");
+    const std = pts.filter(p => PC_CAND.includes(p.sec));
+    $("powerCurveTip").textContent = "横軸は時間（対数）、縦軸はその時間での最大平均パワーです。カーブに触れる／マウスを合わせると、区切り以外の時間でもその時間のベストが出ます（離しても数値は残ります）。" + (cmp ? "灰色は過去のベストです。" : "") + std.map(p => fmtSec(p.sec) + " " + p.v + "W").join(" ／ ");
   }
 }
 function powerCurvePointer(a, e) {
@@ -1040,8 +1097,12 @@ function powerCurvePointer(a, e) {
   const LP = 40, RP = 8, pw = rect.width - LP - RP;
   const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left - LP) / Math.max(1, pw)));
   const lmin = Math.log(pts[0].sec), lmax = Math.log(pts[pts.length - 1].sec);
-  const sec = Math.exp(lmin + ratio * (lmax - lmin));
-  drawPowerCurve(a, sec);
+  const sec = Math.max(5, Math.round(Math.exp(lmin + ratio * (lmax - lmin))));
+  if (window._pcHiFor === a.id && window._pcHi && window._pcHi.sec === sec) return;
+  const v = bestPowerFromSeries(a, sec);
+  if (v == null) return;
+  window._pcHi = { sec: sec, v: v }; window._pcHiFor = a.id;
+  drawPowerCurve(a);
 }
 
 /* ================= アクティビティ表示ヘルパー ================= */
