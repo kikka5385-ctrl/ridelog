@@ -74,7 +74,7 @@
 </head>
 <body>
 <header>
-  <h1>🚴 RideLog</h1><span class="ver">v2.3（計算はRideLog側のFTPで統一）</span>
+  <h1>🚴 RideLog</h1><span class="ver">v3.1（筋トレチェック入力）</span>
 </header>
 <nav id="tabbar">
   <button data-nav="home" class="on">🏠 ホーム</button>
@@ -233,6 +233,7 @@
       </span>
     </div>
     <div class="grid" id="dStats" style="margin-top:10px"></div>
+    <div id="dReview"></div>
     <div style="margin-top:12px">
       <div class="row" id="seriesChips"></div>
       <canvas id="chart" height="170"></canvas>
@@ -327,6 +328,7 @@
       <button class="sub" id="saveSyncBtn">保存</button>
       <button id="pushSyncBtn">今すぐ送る</button>
       <button class="sub" id="pullSyncBtn">今すぐ受け取る</button>
+      <button class="sub" id="fetchReviewsBtn">レビューを取得</button>
     </div>
     <div class="meta" id="syncStatus" style="margin-top:6px"></div>
   </div>
@@ -534,12 +536,13 @@ let dbPromise = null;
 function openDb() {
   if (dbPromise) return dbPromise;
   dbPromise = new Promise((res, rej) => {
-    const rq = indexedDB.open("ridelog", 3);
+    const rq = indexedDB.open("ridelog", 4);
     rq.onupgradeneeded = () => {
       const db = rq.result;
       if (!db.objectStoreNames.contains("activities")) db.createObjectStore("activities", { keyPath: "id" });
       if (!db.objectStoreNames.contains("plans")) db.createObjectStore("plans", { keyPath: "date" });
       if (!db.objectStoreNames.contains("workouts")) db.createObjectStore("workouts", { keyPath: "id" });
+      if (!db.objectStoreNames.contains("reviews")) db.createObjectStore("reviews", { keyPath: "date" });
     };
     rq.onsuccess = () => res(rq.result);
     rq.onerror = () => rej(rq.error);
@@ -567,6 +570,103 @@ async function dbDel(id) {
     rq.onsuccess = () => { markSyncDirty(); res(); }; rq.onerror = () => rej(rq.error);
   });
 }
+/* ================= レビュー（スペース「トレーニングレビュー」の共有） ================= */
+async function dbReviewsAll() {
+  const db = await openDb();
+  return new Promise((res, rej) => {
+    const rq = db.transaction("reviews").objectStore("reviews").getAll();
+    rq.onsuccess = () => res(rq.result || []); rq.onerror = () => rej(rq.error);
+  });
+}
+async function dbReviewPut(r) {
+  const db = await openDb();
+  return new Promise((res, rej) => {
+    const rq = db.transaction("reviews", "readwrite").objectStore("reviews").put(r);
+    rq.onsuccess = () => { markSyncDirty(); res(); }; rq.onerror = () => rej(rq.error);
+  });
+}
+async function dbReviewMap() {
+  const m = {};
+  (await dbReviewsAll()).forEach(r => m[r.date] = r);
+  return m;
+}
+function verdictColor(v) {
+  return v === "達成" ? "#3c6e1f" : v === "差し替えで達成" ? "#7ba05b" : v === "一部実施" ? "#d96c00" : v === "未実施" ? "#c62828" : "#666";
+}
+function reviewHtml(r, showComment) {
+  if (!r) return "";
+  let h = "<div style='margin-top:6px; border-top:1px dotted var(--line); padding-top:5px'>"
+    + "<span style='color:" + verdictColor(r.verdict) + "; font-weight:bold'>レビュー：" + escapeHtml(r.verdict || "") + "</span>"
+    + (r.strengthDone ? " <span class='meta'>／ 筋トレ実施 ✓</span>" : "")
+    + (r.actualMenu ? "<div class='meta'>実績：" + escapeHtml(r.actualMenu) + (r.actualMinutes ? "（" + r.actualMinutes + "分）" : "") + "</div>" : "");
+  if (showComment && r.comment) h += "<div style='margin-top:2px'>" + escapeHtml(r.comment) + "</div>";
+  return h + "</div>";
+}
+/* ================= 筋トレチェック（アプリから入力） ================= */
+function strengthLocal() { try { return JSON.parse(localStorage.getItem("ridelog.strengthChecks") || "{}"); } catch (e) { return {}; } }
+function strengthDoneFor(date, rmap) {
+  const local = strengthLocal();
+  if (local[date]) return local[date].done;
+  const r = rmap && rmap[date];
+  return !!(r && r.strengthDone);
+}
+function planHasStrength(p) { return !!(p && /筋トレ/.test(p.title || "")); }
+async function setStrength(date, done) {
+  const local = strengthLocal();
+  local[date] = { done: done, updatedAt: new Date().toISOString() };
+  localStorage.setItem("ridelog.strengthChecks", JSON.stringify(local));
+  markSyncDirty();
+  const c = getSyncCfg();
+  if (c) {
+    try {
+      const res = await fetch(c.url + "?token=" + encodeURIComponent(c.token), {
+        method: "POST",
+        body: JSON.stringify({ app: "ridelog-strength", date: date, done: done, updatedAt: local[date].updatedAt })
+      });
+      const data = await res.json();
+      if (data.error) throw new Error(data.error);
+      toast(done ? "筋トレ実施を記録しました" : "筋トレのチェックを外しました");
+    } catch (e) {
+      toast("窓口への送信に失敗しました（この端末には記録済みです）: " + e.message);
+    }
+  } else {
+    toast("この端末に記録しました（同期設定をするとスペースにも反映されます）");
+  }
+  if (window.renderDashboard) window.renderDashboard();
+  if (window.renderAnalysis) window.renderAnalysis();
+}
+function strengthChkHtml(date, rmap, plan) {
+  if (!planHasStrength(plan)) return "";
+  const done = strengthDoneFor(date, rmap);
+  return "<div style='margin-top:6px' data-strength-wrap='" + date + "'><label style='cursor:pointer'><input type='checkbox' data-strength='" + date + "'" + (done ? " checked" : "") + "> 筋トレ実施</label></div>";
+}
+
+async function fetchReviews(manual) {
+  const c = getSyncCfg();
+  if (!c) { if (manual) toast("先に同期設定を保存してください"); return; }
+  try {
+    const res = await fetch(c.url + "?token=" + encodeURIComponent(c.token) + "&kind=reviews");
+    const data = await res.json();
+    if (data.error) throw new Error(data.error);
+    if (data.exists === false || !data.reviews) { if (manual) toast("レビューはまだ共有されていません"); return; }
+    let n = 0;
+    const local = strengthLocal();
+    let localChanged = false;
+    for (const date of Object.keys(data.reviews)) {
+      await dbReviewPut(Object.assign({ date: date }, data.reviews[date])); n++;
+      // スペース側に反映済みの筋トレチェックは、手元の保留分を片付ける
+      if (local[date] && !!data.reviews[date].strengthDone === local[date].done) { delete local[date]; localChanged = true; }
+    }
+    if (localChanged) localStorage.setItem("ridelog.strengthChecks", JSON.stringify(local));
+    localStorage.setItem("ridelog.reviewsLastFetch", new Date().toISOString());
+    if (manual) toast("レビューを " + n + " 件取得しました");
+    if (window.renderDashboard) window.renderDashboard();
+    const wg = $("weekGrid"); if (wg && wg.offsetParent !== null && window.renderAnalysis) window.renderAnalysis();
+  } catch (e) {
+    if (manual) toast("レビューの取得に失敗しました: " + e.message);
+  }
+}
+
 async function dbHas(id) {
   const db = await openDb();
   return new Promise((res, rej) => {
@@ -681,6 +781,8 @@ async function showDetail(id) {
     ["平均ケイデンス", a.avgCad != null ? a.avgCad + "rpm" : "-"], ["開始", fmtDateTime(a.start)]
   ];
   $("dStats").innerHTML = stats.map(([k, v]) => "<div class='stat'><div class='k'>" + k + "</div><div class='v'>" + v + "</div></div>").join("");
+  const rmapDet = await dbReviewMap();
+  $("dReview").innerHTML = rmapDet[a.date] ? reviewHtml(rmapDet[a.date], true) : "";
   const hasAlt = a.series && a.series.altitude && a.series.altitude.some(v => v != null);
   const chipDefs = [["power", "パワー (W)", "#3c6e1f"], ["hr", "心拍 (bpm)", "#c62828"], ["cadence", "ケイデンス (rpm)", "#6a4fc3"]];
   if (hasAlt) chipDefs.push(["altitude", "標高 (m)", "#00838f"]);
@@ -829,9 +931,13 @@ window.renderDashboard = async function () {
   if (ta.length) {
     todayHtml += ta.map(x => "<div style='color:var(--green); margin-top:4px'>✓ 実績：" + (x.distM != null ? (x.distM / 1000).toFixed(1) + "km ／ " : "") + fmtDur(x.durSec) + " ／ NP " + (x.np != null ? x.np + "W" : "-") + " ／ TSS " + (x.tss != null ? Math.round(x.tss) : "-") + "</div>").join("");
   }
+  const rmapD = await dbReviewMap();
+  todayHtml += strengthChkHtml(todayStr, rmapD, tp);
+  if (rmapD[todayStr]) todayHtml += reviewHtml(rmapD[todayStr], true);
   todayHtml += "<div class='row' style='margin-top:8px'><button class='sub' id='dashPlanBtn'>" + (tp ? "今日の配置を変更" : "今日に計画を配置") + "</button></div>";
   $("dashToday").innerHTML = todayHtml;
   $("dashPlanBtn").onclick = () => { showPage("calendar"); openPlanEditor(todayStr); };
+  $("dashToday").querySelectorAll("[data-strength]").forEach(chk => chk.onchange = () => setStrength(chk.dataset.strength, chk.checked));
   // フィットネス
   if (acts.length) {
     const daily = {};
@@ -994,7 +1100,7 @@ if (getIntervalsKey()) {
 async function buildPayload() {
   return {
     app: "ridelog", version: 2, exportedAt: new Date().toISOString(),
-    activities: await dbAll(), plans: await dbPlansAll(), workouts: await dbWorkoutsAll(),
+    activities: await dbAll(), plans: await dbPlansAll(), workouts: await dbWorkoutsAll(), reviews: await dbReviewsAll(), strengthChecks: strengthLocal(),
     ftp: localStorage.getItem("ridelog.ftp"),
     ftpHistory: getHist("ridelog.ftpHistory"), weightHistory: getHist("ridelog.weightHistory")
   };
@@ -1009,6 +1115,14 @@ async function applyPayload(data) {
     let extra = "";
     if (Array.isArray(data.plans)) { for (const p of data.plans) await dbPlanPut(p); extra += "・計画 " + data.plans.length + "件"; }
     if (Array.isArray(data.workouts)) { for (const w of data.workouts) await dbWorkoutPut(w); extra += "・ワークアウト " + data.workouts.length + "件"; }
+    if (Array.isArray(data.reviews)) { for (const r of data.reviews) await dbReviewPut(r); extra += "・レビュー " + data.reviews.length + "件"; }
+    if (data.strengthChecks && typeof data.strengthChecks === "object") {
+      const local = strengthLocal();
+      for (const d of Object.keys(data.strengthChecks)) {
+        if (!local[d] || (data.strengthChecks[d].updatedAt || "") > (local[d].updatedAt || "")) local[d] = data.strengthChecks[d];
+      }
+      localStorage.setItem("ridelog.strengthChecks", JSON.stringify(local));
+    }
     if (data.ftp) { localStorage.setItem("ridelog.ftp", data.ftp); $("ftp").value = data.ftp; }
     if (Array.isArray(data.ftpHistory)) setHist("ridelog.ftpHistory", data.ftpHistory);
     if (Array.isArray(data.weightHistory)) setHist("ridelog.weightHistory", data.weightHistory);
@@ -1107,6 +1221,12 @@ $("saveSyncBtn").onclick = () => {
 };
 $("pushSyncBtn").onclick = () => pushSync(true);
 $("pullSyncBtn").onclick = () => pullSync(true);
+$("fetchReviewsBtn").onclick = () => fetchReviews(true);
+{ // 起動時：レビューも自動取得（10分以上あいていれば）
+  const c = getSyncCfg();
+  const lastRf = localStorage.getItem("ridelog.reviewsLastFetch");
+  if (c && (!lastRf || Date.now() - new Date(lastRf).getTime() > 600000)) setTimeout(() => fetchReviews(false), 3500);
+}
 if (getSyncCfg()) {
   $("syncUrl").value = localStorage.getItem("ridelog.syncUrl") || "";
   $("syncToken").value = localStorage.getItem("ridelog.syncToken") || "";
@@ -1562,6 +1682,7 @@ async function renderWeek() {
   $("monthBox").classList.add("hidden");
   const plans = await dbPlansAll();
   const acts = await dbAll();
+  const rmapW = await dbReviewMap();
   const planMap = {}; plans.forEach(p => planMap[p.date] = p);
   const actMap = {};
   acts.forEach(a => { if (!actMap[a.date]) actMap[a.date] = { n: 0, tss: 0, items: [] }; actMap[a.date].n++; actMap[a.date].tss += a.tss || 0; actMap[a.date].items.push(a); });
@@ -1594,12 +1715,16 @@ async function renderWeek() {
           + "<canvas class='spark' data-spark='" + x.id + "' height='36' style='margin-top:3px'></canvas></div>";
       }).join("");
     }
+    inner += strengthChkHtml(ds, rmapW, p);
+    if (rmapW[ds]) inner += reviewHtml(rmapW[ds], true);
     html += "<div data-date='" + ds + "' style='border:1px solid " + (isToday ? "var(--green)" : "var(--line)") + "; border-radius:6px; padding:9px 10px; margin-bottom:8px; cursor:pointer; background:" + (isToday ? "#f2f7ea" : "#fff") + "'>" + inner + "</div>";
   }
   html += "<div class='meta'>週合計：計画TSS " + Math.round(wkPlanTss) + " / 実績TSS " + Math.round(wkActTss) + "</div>";
   $("weekGrid").innerHTML = html;
   const actById = {}; acts.forEach(x => actById[x.id] = x);
   $("weekGrid").querySelectorAll("canvas.spark").forEach(cv => drawSpark(cv, actById[cv.dataset.spark]));
+  $("weekGrid").querySelectorAll("[data-strength-wrap]").forEach(w => w.onclick = e => e.stopPropagation());
+  $("weekGrid").querySelectorAll("[data-strength]").forEach(chk => chk.onchange = () => setStrength(chk.dataset.strength, chk.checked));
   $("weekGrid").querySelectorAll("[data-date]").forEach(el => el.onclick = () => openPlanEditor(el.dataset.date));
 }
 /* --- 月表示 --- */
