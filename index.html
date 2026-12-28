@@ -91,7 +91,7 @@
 </head>
 <body>
 <header>
-  <h1>🚴 RideLog</h1><span class="ver">v3.2（ホーム刷新）</span>
+  <h1>🚴 RideLog</h1><span class="ver">v3.4（詳細の指標追加）</span>
 </header>
 <nav id="tabbar">
   <button data-nav="home" class="on">🏠 ホーム</button>
@@ -787,6 +787,7 @@ async function showDetail(id) {
     ["時間", fmtDur(a.durSec)], ["距離", a.distM != null ? (a.distM / 1000).toFixed(2) + "km" : "-"],
     ["NP", a.np != null ? a.np + "W" : "-"], ["TSS", a.tss != null ? a.tss + "（FTP " + a.ftpUsed + "W）" : "-"],
     ["平均パワー", a.avgPower != null ? a.avgPower + "W" : "-"], ["最大パワー", a.maxPower != null ? a.maxPower + "W" : "-"],
+    ["Power/HR", powerHrOf(a) != null ? powerHrOf(a) + "（平均パワー÷平均心拍）" : "-"], ["Efficiency", efficiencyOf(a) != null ? efficiencyOf(a) + "（NP÷平均心拍）" : "-"],
     ["平均心拍", a.avgHr != null ? a.avgHr + "bpm" : "-"], ["最大心拍", a.maxHr != null ? a.maxHr + "bpm" : "-"],
     ["平均ケイデンス", a.avgCad != null ? a.avgCad + "rpm" : "-"], ["開始", fmtDateTime(a.start)]
   ];
@@ -799,12 +800,21 @@ async function showDetail(id) {
   $("seriesChips").innerHTML = chipDefs
     .map(([k, label]) => "<span class='chip" + (seriesSel[k] ? " on" : "") + "' data-k='" + k + "'>" + label + "</span>").join("");
   $("seriesChips").querySelectorAll(".chip").forEach(ch => ch.onclick = () => { seriesSel[ch.dataset.k] = !seriesSel[ch.dataset.k]; showDetail(currentId); });
+  const MMP_DETAIL = [[15, "15秒"], [30, "30秒"], [60, "1分"], [300, "5分"], [1200, "20分"]];
   $("dMmp").innerHTML = "<table><tr><th>区間</th><th>最大平均パワー</th></tr>" +
-    MMP_WINDOWS.map(([s, label]) => "<tr><td>" + label + "</td><td>" + (a.mmp[s] != null ? a.mmp[s] + "W" : "-") + "</td></tr>").join("") + "</table>";
+    MMP_DETAIL.map(([s, label]) => { const v = bestPowerFromSeries(a, s); return "<tr><td>" + label + "</td><td>" + (v != null ? v + "W" : "-") + "</td></tr>"; }).join("") + "</table>"
+    + "<div class='row' style='margin-top:8px'><span class='meta'>任意の時間：</span><input type='number' id='mmpCustomSec' min='1' placeholder='秒数（例：600）' style='width:150px'><button class='sub' id='mmpCustomBtn'>最大パワーを計算</button><span id='mmpCustomOut' style='font-weight:700'></span></div>"
+    + "<div class='meta'>分で指定したい場合は秒に換算してください（10分＝600秒）。保存済みの時系列から計算します。</div>";
+  $("mmpCustomBtn").onclick = () => {
+    const secs = parseInt($("mmpCustomSec").value, 10);
+    if (!secs || secs < 1) { $("mmpCustomOut").textContent = "秒数を入れてください"; return; }
+    const v = bestPowerFromSeries(a, secs);
+    $("mmpCustomOut").textContent = secs + "秒：" + (v != null ? v + "W" : "データ不足");
+  };
   const zTotal = a.zones.reduce((s, x) => s + x, 0) || 1;
   $("dZones").innerHTML = ZONE_NAMES.map((n, i) => {
     const pct = Math.round(a.zones[i] / zTotal * 1000) / 10;
-    return "<div class='bar-row'><span class='nm'>" + n + "</span><span class='bar-track'><span class='bar-fill' style='display:block;width:" + pct + "%'></span></span><span>" + pct + "%</span></div>";
+    return "<div class='bar-row'><span class='nm'>" + n + "</span><span class='bar-track'><span class='bar-fill' style='display:block;width:" + pct + "%'></span></span><span>" + fmtDur(a.zones[i] || 0) + " ・ " + pct + "%</span></div>";
   }).join("");
   renderSplits(a);
   showPage("detail");
@@ -818,7 +828,7 @@ $("delBtn").onclick = async () => {
   showPage(lastPage);
   toast("削除しました"); renderList();
 };
-function drawChart(a) {
+function drawChart(a, hiIdx) {
   const c = $("chart"); const dpr = window.devicePixelRatio || 1;
   const w = c.clientWidth || 600, h = 170;
   c.width = w * dpr; c.height = h * dpr;
@@ -826,6 +836,7 @@ function drawChart(a) {
   ctx.clearRect(0, 0, w, h);
   const s = a.series; if (!s) return;
   const conf = [["power", "#3c6e1f"], ["hr", "#c62828"], ["cadence", "#6a4fc3"], ["altitude", "#00838f"]];
+  const scales = {};
   for (const [key, color] of conf) {
     if (!seriesSel[key]) continue;
     const arr = s[key] || [];
@@ -833,6 +844,7 @@ function drawChart(a) {
     if (!vals.length) continue;
     let max = Math.max.apply(null, vals) * 1.1 || 1, min = 0;
     if (key === "altitude") { min = Math.min.apply(null, vals); max = Math.max.apply(null, vals); if (max - min < 10) { max += 5; min -= 5; } }
+    scales[key] = { min: min, max: max };
     ctx.beginPath(); let started = false;
     arr.forEach((v, i) => {
       if (v == null) { started = false; return; }
@@ -841,23 +853,51 @@ function drawChart(a) {
     });
     ctx.strokeStyle = color; ctx.lineWidth = 1.3; ctx.stroke();
   }
+  // 累積距離（速度の積分。カーソル位置の距離表示用）
+  if (!window._cumDist || window._cumDistFor !== a.id) {
+    const cum = [0];
+    for (let i = 1; i < (s.power || []).length; i++) {
+      const sp = s.speed && s.speed[i] != null ? s.speed[i] : 0;
+      cum.push(cum[i - 1] + sp * (s.step || 1));
+    }
+    window._cumDist = cum; window._cumDistFor = a.id;
+  }
+  if (hiIdx != null && s.power && s.power.length > 1) {
+    const px = hiIdx / (s.power.length - 1) * w;
+    ctx.beginPath(); ctx.moveTo(px, 0); ctx.lineTo(px, h);
+    ctx.strokeStyle = "rgba(60,60,60,.65)"; ctx.lineWidth = 1; ctx.setLineDash([4, 3]); ctx.stroke(); ctx.setLineDash([]);
+    for (const [key, color] of conf) {
+      if (!seriesSel[key] || !scales[key] || !s[key]) continue;
+      const v = s[key][hiIdx];
+      if (v == null) continue;
+      const py = h - ((v - scales[key].min) / (scales[key].max - scales[key].min)) * (h - 10) - 5;
+      ctx.beginPath(); ctx.arc(px, py, 3.2, 0, Math.PI * 2);
+      ctx.fillStyle = color; ctx.fill(); ctx.strokeStyle = "#fff"; ctx.lineWidth = 1.2; ctx.stroke();
+    }
+  }
   const tip = $("chartTip");
+  const defaultTip = "グラフに触れる／マウスを合わせると、縦線の位置の値が出ます。";
   const showTip = clientX => {
     const rect = c.getBoundingClientRect();
     const ratio = (clientX - rect.left) / rect.width;
     const idx = Math.max(0, Math.min(s.power.length - 1, Math.round(ratio * (s.power.length - 1))));
     const tSec = idx * s.step;
-    const parts = ["時刻 +" + fmtDur(tSec)];
+    const clock = new Date((a.start + tSec) * 1000);
+    const hh = String(clock.getHours()).padStart(2, "0"), mm = String(clock.getMinutes()).padStart(2, "0"), ss = String(clock.getSeconds()).padStart(2, "0");
+    const parts = ["経過 " + fmtDur(tSec) + "（" + hh + ":" + mm + ":" + ss + "）"];
+    if (window._cumDist && window._cumDist[idx] != null) parts.push("距離 " + (window._cumDist[idx] / 1000).toFixed(2) + "km");
     if (s.power[idx] != null) parts.push("パワー " + s.power[idx] + "W");
     if (s.hr[idx] != null) parts.push("心拍 " + s.hr[idx] + "bpm");
     if (s.cadence[idx] != null) parts.push("ケイデンス " + s.cadence[idx] + "rpm");
     if (s.speed[idx] != null) parts.push("速度 " + (s.speed[idx] * 3.6).toFixed(1) + "km/h");
     if (s.altitude && s.altitude[idx] != null) parts.push("標高 " + s.altitude[idx] + "m");
     tip.textContent = parts.join(" / ");
+    drawChart(a, idx);
   };
-  c.onmousemove = e => showTip(e.clientX);
-  c.ontouchstart = e => { if (e.touches.length) showTip(e.touches[0].clientX); };
-  c.ontouchmove = e => { if (e.touches.length) showTip(e.touches[0].clientX); };
+  c.onpointermove = e => showTip(e.clientX);
+  c.onpointerdown = e => showTip(e.clientX);
+  c.onpointerleave = () => { tip.textContent = defaultTip; drawChart(a); };
+  c.style.touchAction = "pan-y";
 }
 
 /* ================= アクティビティ表示ヘルパー ================= */
@@ -868,6 +908,15 @@ function actDisplayName(a, planTitle) {
   return n;
 }
 function ifOf(a) { return (a.np != null && a.ftpUsed) ? Math.round(a.np / a.ftpUsed * 100) / 100 : null; }
+function powerHrOf(a) { return (a.avgPower != null && a.avgHr) ? Math.round(a.avgPower / a.avgHr * 100) / 100 : null; }
+function efficiencyOf(a) { return (a.np != null && a.avgHr) ? Math.round(a.np / a.avgHr * 100) / 100 : null; }
+function bestPowerFromSeries(a, secs) {
+  if (a.series && a.series.power && a.series.power.some(v => v != null)) {
+    const pts = a.series.power.map((v, i) => ({ t: i * (a.series.step || 1), v: v }));
+    return bestAvgSeries(pts, secs);
+  }
+  return a.mmp && a.mmp[secs] != null ? a.mmp[secs] : null;
+}
 const ACT_CLASSES = [
   { label: "低強度（Z2中心）", color: "#7ba05b" },
   { label: "テンポ刺激", color: "#c9a227" },
@@ -1038,6 +1087,8 @@ function renderFeed() {
       + stat("TSS", x.tss != null ? Math.round(x.tss) : "-")
       + "</div>"
       + "<div class='feed-stats2'>IF " + (ifv != null ? ifv : "-")
+      + (powerHrOf(x) != null ? " ／ Power/HR " + powerHrOf(x) : "")
+      + (efficiencyOf(x) != null ? " ／ Efficiency " + efficiencyOf(x) : "")
       + (x.avgHr != null ? " ／ 平均心拍 " + Math.round(x.avgHr) + " bpm" : "")
       + (spd != null ? " ／ 平均速度 " + spd + " km/h" : "")
       + (gain != null ? " ／ 獲得標高 " + gain + " m" : "")
@@ -1105,9 +1156,17 @@ window.renderDashboard = async function () {
     const c2 = cv.getContext("2d"); c2.scale(dpr, dpr);
     const tail = series.slice(-42);
     const mx = Math.max(...tail.map(p => p.ctl), 1);
+    const mn = Math.min(...tail.map(p => p.ctl), mx);
+    const pw = w - 26; // 右端に目盛り数値の余白
+    const yOf = v => h - ((v - mn) / Math.max(1, mx - mn)) * (h - 6) - 3;
+    c2.strokeStyle = "#e3e8e0"; c2.lineWidth = 1;
+    [mx, mn].forEach(v => { c2.beginPath(); c2.moveTo(0, yOf(v)); c2.lineTo(pw, yOf(v)); c2.stroke(); });
     c2.beginPath();
-    tail.forEach((p, i) => { const px = i / Math.max(1, tail.length - 1) * w, py = h - (p.ctl / mx) * (h - 4) - 2; i ? c2.lineTo(px, py) : c2.moveTo(px, py); });
+    tail.forEach((p, i) => { const px = i / Math.max(1, tail.length - 1) * pw, py = yOf(p.ctl); i ? c2.lineTo(px, py) : c2.moveTo(px, py); });
     c2.strokeStyle = "#3c6e1f"; c2.lineWidth = 1.4; c2.stroke();
+    c2.fillStyle = "#888"; c2.font = "9px sans-serif"; c2.textAlign = "left";
+    c2.fillText(String(Math.round(mx)), pw + 4, yOf(mx) + 3);
+    c2.fillText(String(Math.round(mn)), pw + 4, yOf(mn) + 3);
     cv.onclick = () => showPage("analysis");
   } else {
     $("dashFit").innerHTML = "<span class='meta'>記録を取り込むとCTL／ATL／TSBが出ます。</span>";
