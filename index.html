@@ -106,7 +106,7 @@
 </head>
 <body>
 <header>
-  <h1>🚴 RideLog</h1><span class="ver">v3.17（プロファイル塗りの修正）</span>
+  <h1>🚴 RideLog</h1><span class="ver">v3.18（週表示プロファイルをホームと統一）</span>
 </header>
 <nav id="tabbar">
   <button data-nav="home" class="on">🏠 ホーム</button>
@@ -1210,32 +1210,6 @@ function actClass(a) {
   return { idx: 0, label: ACT_CLASSES[0].label, color: ACT_CLASSES[0].color };
 }
 function ifColor(v) { return v == null ? "#999" : ACT_CLASSES[v < 0.75 ? 0 : v < 0.85 ? 1 : v < 0.95 ? 2 : v < 1.05 ? 3 : 4].color; }
-function drawSpark(canvas, a) {
-  if (!canvas || !canvas.clientWidth || !a.series || !a.series.power.length) return;
-  const dpr = window.devicePixelRatio || 1;
-  const w = canvas.clientWidth, h = 36;
-  canvas.width = w * dpr; canvas.height = h * dpr;
-  const ctx = canvas.getContext("2d"); ctx.scale(dpr, dpr);
-  const vals = a.series.power;
-  const max = Math.max.apply(null, vals.filter(v => v != null)) * 1.1 || 1;
-  ctx.beginPath(); ctx.moveTo(0, h);
-  let started = false;
-  vals.forEach((v, i) => {
-    if (v == null) return;
-    const px = i / (vals.length - 1) * w, py = h - (v / max) * (h - 3) - 1;
-    ctx.lineTo(px, py); started = true;
-  });
-  ctx.lineTo(w, h); ctx.lineTo(0, h); ctx.closePath();
-  ctx.fillStyle = "rgba(60,110,31,.35)"; ctx.fill();
-  ctx.beginPath(); started = false;
-  vals.forEach((v, i) => {
-    if (v == null) { started = false; return; }
-    const px = i / (vals.length - 1) * w, py = h - (v / max) * (h - 3) - 1;
-    started ? ctx.lineTo(px, py) : ctx.moveTo(px, py); started = true;
-  });
-  ctx.strokeStyle = "#3c6e1f"; ctx.lineWidth = 1.2; ctx.stroke();
-}
-
 /* ================= ホーム（Strava風ダッシュボード） ================= */
 const FEED_ZONE_COLORS = ["#b0b0b0", "#7ba05b", "#c9a227", "#d96c00", "#c62828", "#7b1fa2", "#4a148c"];
 function feedZoneIdx(w, ftp) {
@@ -2327,7 +2301,7 @@ async function renderWeek() {
         const ifv = ifOf(x);
         return "<div style='margin-top:7px; border-left:5px solid " + actClass(x).color + "; padding-left:8px'><b>" + escapeHtml(actDisplayName(x, p ? p.title : null)) + "</b>"
           + "<div class='meta'>✓ " + (x.distM != null ? (x.distM / 1000).toFixed(1) + "km ／ " : "") + fmtDur(x.durSec) + " ／ NP " + (x.np != null ? x.np + "W" : "-") + " ／ IF " + (ifv != null ? ifv : "-") + " ／ TSS " + (x.tss != null ? Math.round(x.tss) : "-") + "</div>"
-          + "<canvas class='spark' data-spark='" + x.id + "' height='36' style='margin-top:3px'></canvas></div>";
+          + "<canvas class='feed-cv' data-spark='" + x.id + "'></canvas></div>";
       }).join("");
     }
     inner += strengthChkHtml(ds, rmapW, p);
@@ -2337,7 +2311,7 @@ async function renderWeek() {
   $("weekGrid").innerHTML = html;
   $("weekTotals").textContent = "週合計：計画 " + fmtDur(wkPlanDur) + " / TSS " + Math.round(wkPlanTss) + " ・ 実績 " + fmtDur(wkActDur) + " / TSS " + Math.round(wkActTss);
   const actById = {}; acts.forEach(x => actById[x.id] = x);
-  $("weekGrid").querySelectorAll("canvas.spark").forEach(cv => drawSpark(cv, actById[cv.dataset.spark]));
+  $("weekGrid").querySelectorAll("canvas[data-spark]").forEach(cv => drawFeedProfile(cv, actById[cv.dataset.spark]));
   $("weekGrid").querySelectorAll("canvas.planprof").forEach(cv => { const p = planMap[cv.dataset.planprof]; if (p) drawProfile(p.steps || [], ftp, cv); });
   $("weekGrid").querySelectorAll("[data-strength-wrap]").forEach(w => w.onclick = e => e.stopPropagation());
   $("weekGrid").querySelectorAll("[data-strength]").forEach(chk => chk.onchange = () => setStrength(chk.dataset.strength, chk.checked));
