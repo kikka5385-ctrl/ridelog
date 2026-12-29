@@ -106,7 +106,7 @@
 </head>
 <body>
 <header>
-  <h1>🚴 RideLog</h1><span class="ver">v3.19（筋トレメニュー表示）</span>
+  <h1>🚴 RideLog</h1><span class="ver">v3.20（今日カードにも筋トレメニュー）</span>
 </header>
 <nav id="tabbar">
   <button data-nav="home" class="on">🏠 ホーム</button>
@@ -1422,6 +1422,7 @@ window.renderDashboard = async function () {
     todayHtml += ta.map(x => "<div style='color:var(--green); margin-top:4px'>✓ 実績：" + (x.distM != null ? (x.distM / 1000).toFixed(1) + "km ／ " : "") + fmtDur(x.durSec) + " ／ NP " + (x.np != null ? x.np + "W" : "-") + " ／ TSS " + (x.tss != null ? Math.round(x.tss) : "-") + "</div>").join("");
   }
   todayHtml += strengthChkHtml(todayStr, rmapD, tp);
+  todayHtml += strengthMenuHtml(tp);
   if (rmapD[todayStr]) todayHtml += reviewHtml(rmapD[todayStr], true);
   todayHtml += "<div class='row' style='margin-top:8px'><button class='sub' id='dashPlanBtn'>" + (tp ? "今日の配置を変更" : "今日に計画を配置") + "</button></div>";
   const tomD = new Date(); tomD.setDate(tomD.getDate() + 1);
