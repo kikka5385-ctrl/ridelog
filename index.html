@@ -106,7 +106,7 @@
 </head>
 <body>
 <header>
-  <h1>🚴 RideLog</h1><span class="ver">v3.16（戻る操作対応）</span>
+  <h1>🚴 RideLog</h1><span class="ver">v3.17（プロファイル塗りの修正）</span>
 </header>
 <nav id="tabbar">
   <button data-nav="home" class="on">🏠 ホーム</button>
@@ -1223,9 +1223,9 @@ function drawSpark(canvas, a) {
   vals.forEach((v, i) => {
     if (v == null) return;
     const px = i / (vals.length - 1) * w, py = h - (v / max) * (h - 3) - 1;
-    started ? ctx.lineTo(px, py) : ctx.moveTo(px, py); started = true;
+    ctx.lineTo(px, py); started = true;
   });
-  ctx.lineTo(w, h); ctx.closePath();
+  ctx.lineTo(w, h); ctx.lineTo(0, h); ctx.closePath();
   ctx.fillStyle = "rgba(60,110,31,.35)"; ctx.fill();
   ctx.beginPath(); started = false;
   vals.forEach((v, i) => {
