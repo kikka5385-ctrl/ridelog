@@ -93,6 +93,24 @@
 .feed-date { font-weight:700; margin:16px 0 6px; color:var(--ink); }
 .feed-week { margin:20px 0 4px; padding:7px 10px; background:var(--card2, #eef3e6); border:1px solid var(--line); border-radius:8px; font-size:12.5px; line-height:1.55; }
 .feed-week b { font-size:13px; }
+/* 週サマリー帯（スペース「トレーニングレビュー」上部の再現） */
+.wtabs { display:flex; flex-wrap:wrap; gap:5px; margin-top:10px; }
+.wtab { border:1px solid var(--line); background:#fff; border-radius:7px; padding:4px 10px; font-size:12.5px; cursor:pointer; color:#555; }
+.wtab.on { background:#e8590c; border-color:#e8590c; color:#fff; font-weight:700; }
+.wsum { display:flex; align-items:baseline; gap:10px; flex-wrap:wrap; margin-top:10px; }
+.wsum .big { font-size:26px; font-weight:800; }
+.wbar { height:7px; background:#eee; border-radius:99px; overflow:hidden; margin-top:6px; }
+.wbar > div { height:100%; background:#e8590c; }
+.dcards { display:grid; grid-template-columns:repeat(7, 1fr); gap:6px; margin-top:10px; }
+.dcard { border:1px solid var(--line); border-radius:8px; padding:6px 2px 5px; text-align:center; cursor:pointer; background:#fff; }
+.dcard.today { border:2px solid #e8590c; }
+.dcard .dw { font-size:11px; color:#666; }
+.dcard .dd { font-size:11px; color:#999; margin-bottom:4px; }
+.dcard .bars { display:flex; align-items:flex-end; justify-content:center; gap:3px; height:44px; }
+.dcard .bp { width:7px; background:#c9ced6; border-radius:2px 2px 0 0; }
+.dcard .ba { width:7px; background:#e8590c; border-radius:2px 2px 0 0; }
+.dcard .dm { font-size:11.5px; font-weight:600; margin-top:4px; }
+.dcard .ds { font-size:10px; min-height:13px; }
 .feed-card { background:var(--card); border:1px solid var(--line); border-left:6px solid #999; border-radius:8px; padding:10px 12px; margin-bottom:10px; cursor:pointer; }
 .feed-card .nm { font-weight:700; font-size:1.02em; }
 .feed-stats { display:flex; gap:18px; flex-wrap:wrap; margin-top:8px; }
@@ -106,7 +124,7 @@
 </head>
 <body>
 <header>
-  <h1>🚴 RideLog</h1><span class="ver">v3.24（レビュー訂正が戻る問題の修正）</span>
+  <h1>🚴 RideLog</h1><span class="ver">v3.25（週サマリー帯）</span>
 </header>
 <nav id="tabbar">
   <button data-nav="home" class="on">🏠 ホーム</button>
@@ -145,6 +163,7 @@
         <b id="weekLabel" style="margin-left:8px"></b>
       </span>
     </div>
+    <div id="weekStrip" class="hidden"></div>
     <div id="weekGrid" style="margin-top:10px"></div>
     <div id="monthBox" style="margin-top:10px">
       <div class="row" style="gap:4px; font-size:12px; color:var(--mut); text-align:center">
@@ -2362,8 +2381,12 @@ function planSections(p, ftp) {
   return { secs: secs, memos: memos };
 }
 const CLASS_RANK = { "#7b1fa2": 5, "#c62828": 4, "#d96c00": 3, "#c9a227": 2, "#7ba05b": 1, "#999": 0 };
+// 現在の12週間プランのブロック構成（プラン文書の「ブロック構成」と同一。計画が変わったら合わせる）
+const PLAN_WEEK_BLOCKS = [[1, 4, "土台づくり"], [5, 8, "ボリューム拡大"], [9, 12, "閾値特異＋登り"]];
+function planBlockName(wn) { if (wn == null) return ""; for (const r of PLAN_WEEK_BLOCKS) if (wn >= r[0] && wn <= r[1]) return r[2]; return ""; }
 async function renderWeek() {
   $("weekGrid").classList.remove("hidden");
+  $("weekStrip").classList.remove("hidden");
   $("monthBox").classList.add("hidden");
   $("monthDayPanel").classList.add("hidden");
   const plans = await dbPlansAll();
@@ -2376,19 +2399,22 @@ async function renderWeek() {
   const end = new Date(weekStart); end.setDate(end.getDate() + 6);
   const firstDs = fmtDate(Math.floor(weekStart.getTime() / 1000));
   const wn = weekNoFor(firstDs, period);
-  $("weekLabel").textContent = (wn ? "W" + wn + "：" : "") + firstDs + " 〜 " + fmtDate(Math.floor(end.getTime() / 1000));
   const names = ["月", "火", "水", "木", "金", "土", "日"];
+  const dLbl = (dt) => (dt.getMonth() + 1) + "/" + dt.getDate() + "（" + names[(dt.getDay() + 6) % 7] + "）";
+  $("weekLabel").textContent = (wn ? "W" + wn + (planBlockName(wn) ? " " + planBlockName(wn) : "") + "　" : "") + dLbl(weekStart) + " 〜 " + dLbl(end);
   const ftp = getFtp();
   let html = "", wkPlanTss = 0, wkActTss = 0, wkPlanDur = 0, wkActDur = 0;
+  const stripDays = [];
   for (let i = 0; i < 7; i++) {
     const d = new Date(weekStart); d.setDate(d.getDate() + i);
     const ds = fmtDate(Math.floor(d.getTime() / 1000));
     const p = planMap[ds], a = actMap[ds];
     const isToday = ds === fmtDate(Math.floor(Date.now() / 1000));
+    let dayPlanMin = 0;
     let inner = "<div class='row' style='justify-content:space-between'><b>" + (d.getMonth() + 1) + "/" + d.getDate() + "（" + names[i] + "）</b>" + (isToday ? "<span class='chip on' style='cursor:default'>今日</span>" : "") + "</div>";
     if (p) {
       const tot = planTotals(p.steps || [], ftp);
-      wkPlanTss += tot.tss || 0; wkPlanDur += tot.dur || 0;
+      wkPlanTss += tot.tss || 0; wkPlanDur += tot.dur || 0; dayPlanMin = (tot.dur || 0) / 60;
       inner += "<div style='margin-top:6px'><b>" + escapeHtml(p.title || "計画") + "</b> <span class='meta'>" + fmtDur(tot.dur) + " / 推定NP " + (tot.np != null ? tot.np + "W" : "-") + " / 推定TSS " + (tot.tss != null ? Math.round(tot.tss) : "-") + "</span></div>"
         + "<canvas class='planprof' data-planprof='" + ds + "' height='110' style='width:100%; margin-top:4px'></canvas>";
       const sec = planSections(p, ftp);
@@ -2409,7 +2435,42 @@ async function renderWeek() {
     inner += strengthChkHtml(ds, rmapW, p);
     inner += strengthMenuHtml(p);
     if (rmapW[ds]) inner += reviewHtml(rmapW[ds], true);
-    html += "<div data-date='" + ds + "' style='border:1px solid " + (isToday ? "var(--green)" : "var(--line)") + "; border-radius:6px; padding:9px 10px; margin-bottom:8px; cursor:pointer; background:" + (isToday ? "#f2f7ea" : "#fff") + "'>" + inner + "</div>";
+    stripDays.push({ ds: ds, name: names[i], md: (d.getMonth() + 1) + "/" + d.getDate(), planMin: dayPlanMin, actMin: a ? a.dur / 60 : 0, sPlan: planHasStrength(p), sDone: strengthDoneFor(ds, rmapW), reviewed: !!rmapW[ds], isToday: isToday });
+    html += "<div id='wday-" + ds + "' data-date='" + ds + "' style='border:1px solid " + (isToday ? "var(--green)" : "var(--line)") + "; border-radius:6px; padding:9px 10px; margin-bottom:8px; cursor:pointer; background:" + (isToday ? "#f2f7ea" : "#fff") + "'>" + inner + "</div>";
+  }
+  // 週サマリー帯（Wタブ／実施・予定／進捗バー／日カード）＝スペース上部の再現
+  {
+    let strip = "";
+    if (period) {
+      const nW = Math.round((new Date(period.lastMonday + "T00:00:00") - new Date(period.firstMonday + "T00:00:00")) / 604800000) + 1;
+      strip += "<div class='wtabs'>" + Array.from({ length: nW }, (_, k) => "<button class='wtab" + (wn === k + 1 ? " on" : "") + "' data-wtab='" + (k + 1) + "'>W" + (k + 1) + (wn === k + 1 ? " ・" : "") + "</button>").join("") + "</div>";
+    }
+    const reviewedN = stripDays.filter(x => x.reviewed).length;
+    const sPlanN = stripDays.filter(x => x.sPlan).length, sDoneN = stripDays.filter(x => x.sPlan && x.sDone).length;
+    strip += "<div class='wsum'><span class='meta'>実施</span><span class='big'>" + (wkActDur / 3600).toFixed(1) + "h</span>"
+      + "<span class='meta'>予定　" + (wkPlanDur / 3600).toFixed(1) + "h</span>"
+      + "<span class='meta' style='margin-left:auto'>レビュー済み " + reviewedN + "/7日" + (sPlanN ? "　筋トレ " + sDoneN + "/" + sPlanN + "回実施" : "") + "</span></div>"
+      + "<div class='wbar'><div style='width:" + (wkPlanDur > 0 ? Math.min(100, Math.round(wkActDur / wkPlanDur * 100)) : 0) + "%'></div></div>";
+    const maxMin = Math.max(1, ...stripDays.map(x => Math.max(x.planMin, x.actMin)));
+    strip += "<div class='dcards'>" + stripDays.map(x => {
+      const hp = x.planMin > 0 ? Math.max(3, Math.round(x.planMin / maxMin * 44)) : 0;
+      const ha = x.actMin > 0 ? Math.max(3, Math.round(x.actMin / maxMin * 44)) : 0;
+      return "<div class='dcard" + (x.isToday ? " today" : "") + "' data-dcard='" + x.ds + "'><div class='dw'>" + x.name + "</div><div class='dd'>" + x.md + "</div>"
+        + "<div class='bars'>" + (hp ? "<div class='bp' style='height:" + hp + "px'></div>" : "") + (ha ? "<div class='ba' style='height:" + ha + "px'></div>" : "") + "</div>"
+        + "<div class='dm'>" + (x.actMin > 0 ? Math.round(x.actMin) + "分" : "—") + "</div>"
+        + "<div class='ds'>" + (x.sPlan ? (x.sDone ? "<span style='color:var(--green-d)'>筋トレ✓</span>" : "<span style='color:#999'>筋トレ</span>") : "") + "</div></div>";
+    }).join("") + "</div>"
+      + "<div class='meta' style='text-align:right; margin-top:4px'>灰＝予定・橙＝実施・筋トレ✓＝実施チェック済み</div>";
+    $("weekStrip").innerHTML = strip;
+    $("weekStrip").querySelectorAll("[data-wtab]").forEach(b => b.onclick = () => {
+      const base = new Date(period.firstMonday + "T00:00:00");
+      base.setDate(base.getDate() + (Number(b.dataset.wtab) - 1) * 7);
+      weekStart = base; renderWeek();
+    });
+    $("weekStrip").querySelectorAll("[data-dcard]").forEach(c => c.onclick = () => {
+      const el = document.getElementById("wday-" + c.dataset.dcard);
+      if (el) el.scrollIntoView({ behavior: "smooth", block: "start" });
+    });
   }
   $("weekGrid").innerHTML = html;
   $("weekTotals").textContent = "週合計：計画 " + fmtDur(wkPlanDur) + " / TSS " + Math.round(wkPlanTss) + " ・ 実績 " + fmtDur(wkActDur) + " / TSS " + Math.round(wkActTss);
@@ -2436,6 +2497,7 @@ async function renderCalendar() {
 }
 async function renderMonth() {
   $("weekGrid").classList.add("hidden");
+  $("weekStrip").classList.add("hidden");
   $("weekTotals").textContent = "";
   $("monthBox").classList.remove("hidden");
   const plans = await dbPlansAll();
