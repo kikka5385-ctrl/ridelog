@@ -49,10 +49,10 @@
   /* ページ分割・ナビ・レスポンシブ */
   .page { display:none; }
   .page.on { display:block; }
-  #tabbar { position:fixed; left:0; right:0; bottom:0; background:var(--green-d); display:flex; z-index:1000; transform:translateZ(0); will-change:transform; box-shadow:0 -1px 6px rgba(0,0,0,.25); }
-  #tabbar button { flex:1; background:none; border:none; color:rgba(255,255,255,.78); font-weight:600; padding:10px 2px calc(10px + env(safe-area-inset-bottom)); font-size:12px; cursor:pointer; }
+  #tabbar { position:fixed; left:0; right:0; bottom:0; background:var(--green-d); display:flex; z-index:2000; transform:translateZ(0); will-change:transform; box-shadow:0 -1px 6px rgba(0,0,0,.25); -webkit-backface-visibility:hidden; }
+  #tabbar button { flex:1; background:none; border:none; color:rgba(255,255,255,.78); font-weight:600; padding:13px 2px calc(13px + env(safe-area-inset-bottom)); font-size:12.5px; cursor:pointer; min-height:52px; }
   #tabbar button.on { color:#fff; font-weight:800; box-shadow:inset 0 2px 0 #fff; }
-  body { padding-bottom:60px; }
+  body { padding-bottom:calc(76px + env(safe-area-inset-bottom)); }
   .mcell { border:1px solid var(--line); border-radius:6px; padding:5px 6px; min-height:52px; cursor:pointer; background:#fff; font-size:12px; }
   .mcell.out { opacity:.38; }
   .mcell.today { border-color:var(--green); background:#f2f7ea; }
@@ -93,7 +93,7 @@
 </head>
 <body>
 <header>
-  <h1>🚴 RideLog</h1><span class="ver">v3.12（RPE共有の修正）</span>
+  <h1>🚴 RideLog</h1><span class="ver">v3.13（同期の上書き競合の修正・ホームの一覧削除）</span>
 </header>
 <nav id="tabbar">
   <button data-nav="home" class="on">🏠 ホーム</button>
@@ -225,15 +225,6 @@
     <div class="meta">体重＝青／W/kg＝橙（それぞれの目盛りで表示）。W/kgは、その日以前の最新のFTP÷体重で計算します。過去のTSSは取り込み時点のFTPで計算・保存されているため、CTLは当時のFTP設定で取り込んだ記録の方が正確です。</div>
   </div>
 
-</section>
-<section class="page" data-page="home">
-  <div class="card" id="listCard">
-    <h2>アクティビティ <span class="meta" id="listCount"></span></h2>
-    <div class="row" style="margin-bottom:8px">
-      <input type="text" id="q" placeholder="検索（ファイル名・日付）" style="width:220px">
-    </div>
-    <div id="listBox"><span class="meta">まだ記録がありません。FITを取り込んでください。</span></div>
-  </div>
 </section>
 <section class="page" data-page="detail">
   <div class="card" id="detailCard">
@@ -760,6 +751,7 @@ async function importFiles(fileList) {
 /* ================= 一覧 ================= */
 let currentId = null;
 async function renderList() {
+  if (!$("listBox")) return;
   const all = (await dbAll()).sort((a, b) => b.start - a.start);
   const q = $("q").value.trim().toLowerCase();
   const items = q ? all.filter(a => (a.name + " " + a.date).toLowerCase().includes(q)) : all;
@@ -778,7 +770,7 @@ async function renderList() {
 function escapeHtml(s) { return String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c])); }
 const _renderListOrig = renderList;
 renderList = async function () { await _renderListOrig(); if (window.renderAnalysis) window.renderAnalysis(); };
-$("q").oninput = renderList;
+if ($("q")) $("q").oninput = renderList;
 
 /* ================= 詳細 ================= */
 let detailItem = null;
@@ -1727,6 +1719,24 @@ async function pushSync(manual) {
   if (!cfg || syncBusy) { if (manual && !cfg) toast("先に同期のURLと合言葉を保存してください"); return; }
   syncBusy = true;
   try {
+    // 送信前に、相手側の新しい変更をまず取り込んでから送る。
+    // これをしないと、自分の古いデータで窓口を上書きして相手の変更（RPE等）を消してしまう
+    try {
+      const mres = await fetch(cfg.url + "?token=" + encodeURIComponent(cfg.token) + "&meta=1");
+      const meta = await mres.json();
+      if (meta && meta.exists) {
+        const remoteAt = meta.exportedAt || "";
+        const knownAt = localStorage.getItem("ridelog.syncRemoteAt") || "";
+        if (remoteAt && remoteAt > knownAt) {
+          const rres = await fetch(cfg.url + "?token=" + encodeURIComponent(cfg.token));
+          const rdata = await rres.json();
+          if (rdata && !rdata.error) {
+            await applyPayload(rdata);
+            localStorage.setItem("ridelog.syncRemoteAt", rdata.exportedAt || remoteAt);
+          }
+        }
+      }
+    } catch (e) { /* 取り込みに失敗しても送信は続ける */ }
     const payload = await buildPayload();
     const res = await fetch(cfg.url + "?token=" + encodeURIComponent(cfg.token), { method: "POST", body: JSON.stringify(payload) });
     const j = await res.json();
