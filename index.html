@@ -106,7 +106,7 @@
 </head>
 <body>
 <header>
-  <h1>🚴 RideLog</h1><span class="ver">v3.20（今日カードにも筋トレメニュー）</span>
+  <h1>🚴 RideLog</h1><span class="ver">v3.22（W'自動推定）</span>
 </header>
 <nav id="tabbar">
   <button data-nav="home" class="on">🏠 ホーム</button>
@@ -140,7 +140,7 @@
         <button class="sub" id="nextWeek">次 →</button>
       </span>
       <span>
-        <span class="chip" id="modeWeek">トレーニング計画</span>
+        <span class="chip" id="modeWeek">計画</span>
         <span class="chip on" id="modeMonth">月</span>
         <b id="weekLabel" style="margin-left:8px"></b>
       </span>
@@ -153,7 +153,7 @@
       <div id="monthGrid" style="margin-top:4px"></div>
       <div id="monthDayPanel" class="hidden" style="margin-top:8px"></div>
       <div class="meta" id="monthLegend" style="margin-top:8px"></div>
-      <div class="meta" style="margin-top:4px">計画のある週の日をタップすると「トレーニング計画」のその週へ移ります。</div>
+      <div class="meta" style="margin-top:4px">計画のある週の日をタップすると「計画」のその週へ移ります。</div>
     </div>
     <div id="weekTotals" class="meta" style="margin-top:6px"></div>
   </div>
@@ -287,6 +287,10 @@
       <label>最大心拍（bpm） <input type="number" id="maxHr" min="100" max="230" step="1" style="width:80px"></label>
       <label>W'（kJ） <input type="number" id="wprime" min="5" max="40" step="0.5" style="width:80px"></label>
       <span class="meta">最大心拍は心拍の％表示に、W'は詳細画面のW'bal（CP＝その記録のFTP、初期値20kJ）に使います。「保存」でFTPと一緒に保存されます。</span>
+    </div>
+    <div class="row" style="margin-top:8px">
+      <button class="sub" id="estWprimeBtn">W'を推定する</button>
+      <span class="meta" id="wprimeEstOut"></span>
     </div>
   </div>
   <div class="card">
@@ -806,6 +810,65 @@ const RPE_GUIDE = [
 ];
 function getMaxHr() { return Number(localStorage.getItem("ridelog.maxHr")) || 192; }
 function getWprime() { return Number(localStorage.getItem("ridelog.wprime")) || 20000; }
+/* --- W'の自動推定（2パラメータCPモデル：仕事量 ＝ CP×時間 ＋ W' を線形回帰） ---
+   採用は手動のみ（推奨仕様、2026-12-29石田さんの決定）：推定値は表示するだけで、設定値は「推定値を使う」を押したときだけ変わる。手入力が常に優先。 */
+const WPRIME_DURS = [180, 240, 300, 360, 480, 600, 720, 900, 1200];
+function fitCpModel(pts) {
+  if (!pts || pts.length < 4) return null;
+  const n = pts.length;
+  const xs = pts.map(o => o.t), ys = pts.map(o => o.p * o.t);
+  const mx = xs.reduce((s, v) => s + v, 0) / n, my = ys.reduce((s, v) => s + v, 0) / n;
+  let sxy = 0, sxx = 0;
+  for (let i = 0; i < n; i++) { sxy += (xs[i] - mx) * (ys[i] - my); sxx += (xs[i] - mx) * (xs[i] - mx); }
+  if (!sxx) return null;
+  const cp = sxy / sxx, wp = my - cp * mx;
+  let ssTot = 0, ssRes = 0;
+  for (let i = 0; i < n; i++) { const pred = cp * xs[i] + wp; ssTot += (ys[i] - my) * (ys[i] - my); ssRes += (ys[i] - pred) * (ys[i] - pred); }
+  const r2 = ssTot > 0 ? 1 - ssRes / ssTot : 0;
+  if (!(cp >= 100 && cp <= 500) || !(wp >= 3000 && wp <= 45000) || r2 < 0.90) return null;
+  return { cp: Math.round(cp), wp: Math.round(wp / 100) * 100, r2: Math.round(r2 * 1000) / 1000, points: n };
+}
+async function estimateWprime() {
+  const acts = await dbAll();
+  const withPower = acts.filter(a => a.series && a.series.power && a.series.power.some(v => v != null));
+  const pts = [];
+  for (const t of WPRIME_DURS) {
+    let best = null;
+    for (const a of withPower) { const v = bestPowerFromSeries(a, t); if (v != null && (best == null || v > best)) best = v; }
+    if (best != null) pts.push({ t, p: best });
+  }
+  const fit = fitCpModel(pts);
+  if (!fit) return null;
+  fit.basedOn = withPower.length;
+  fit.computedAt = new Date().toISOString();
+  try { localStorage.setItem("ridelog.wprimeEst", JSON.stringify(fit)); } catch (e) {}
+  return fit;
+}
+function getWprimeEst() { try { return JSON.parse(localStorage.getItem("ridelog.wprimeEst") || "null"); } catch (e) { return null; } }
+function renderWprimeEst() {
+  const out = $("wprimeEstOut"); if (!out) return;
+  const est = getWprimeEst();
+  if (!est) { out.textContent = "全アクティビティのパワー実績（3〜20分のベスト）からCPモデルで推定します。推定値は自動では反映されず、「推定値を使う」を押したときだけ設定値になります（手入力優先）。"; return; }
+  const d = new Date(est.computedAt);
+  out.innerHTML = "推定：CP " + est.cp + "W ／ W' " + (est.wp / 1000) + "kJ（当てはまり R²=" + est.r2 + "、パワー記録 " + est.basedOn + "件・" + est.points + "点から、" + (d.getMonth() + 1) + "/" + d.getDate() + " 計算） "
+    + "<button class='sub' id='adoptWprimeBtn'>推定値を使う（W'を " + (est.wp / 1000) + "kJ に設定）</button>";
+  $("adoptWprimeBtn").onclick = () => {
+    localStorage.setItem("ridelog.wprime", est.wp);
+    if ($("wprime")) $("wprime").value = est.wp / 1000;
+    markSyncDirty();
+    toast("W'を推定値 " + (est.wp / 1000) + "kJ に設定しました");
+  };
+}
+if ($("estWprimeBtn")) {
+  renderWprimeEst();
+  $("estWprimeBtn").onclick = async () => {
+    const out = $("wprimeEstOut"); if (out) out.textContent = "推定を計算しています…（記録が多いと少し時間がかかります）";
+    const fit = await estimateWprime();
+    if (!fit) { if (out) out.textContent = "推定できませんでした（3〜20分のパワー実績が足りないか、当てはまりが弱いため）。設定値は変更していません。"; return; }
+    renderWprimeEst();
+    toast("W'の推定ができました： " + (fit.wp / 1000) + "kJ（CP " + fit.cp + "W）");
+  };
+}
 function hrPct(v) { return v == null ? null : Math.round(v / getMaxHr() * 100); }
 function intensityOf(a) { const v = ifOf(a); return v == null ? null : Math.round(v * 100); }
 
@@ -873,7 +936,7 @@ async function showDetail(id) {
     ["消費カロリー", kcalOf(a) != null ? kcalOf(a).toLocaleString() + " kcal" : "-"],
     ["体重（その日時点）", weightAt(a.date) != null ? weightAt(a.date) + "kg" : "記録なし"],
     ["FTP（その日時点）", (a.ftpUsed != null ? a.ftpUsed : ftpAt(a.date)) + "W"],
-    ["W'（設定値）", Number(localStorage.getItem("ridelog.wprime") || 20000).toLocaleString() + " J（" + (Number(localStorage.getItem("ridelog.wprime") || 20000) / 1000) + " kJ）"]
+    ["W'（設定値）", Number(localStorage.getItem("ridelog.wprime") || 20000).toLocaleString() + " J（" + (Number(localStorage.getItem("ridelog.wprime") || 20000) / 1000) + " kJ）" + (getWprimeEst() ? " ／ 推定 " + (getWprimeEst().wp / 1000) + " kJ" : "")]
   ];
   $("dStats").innerHTML = stats.map(([k, v]) => "<div class='stat'><div class='k'>" + k + "</div><div class='v'>" + v + "</div></div>").join("");
   const rmapDet = await dbReviewMap();
@@ -2319,7 +2382,7 @@ async function renderWeek() {
       wkActTss += a.tss; wkActDur += a.dur;
       inner += a.items.map(x => {
         const ifv = ifOf(x);
-        return "<div style='margin-top:7px; border-left:5px solid " + actClass(x).color + "; padding-left:8px'><b>" + escapeHtml(actDisplayName(x, p ? p.title : null)) + "</b>"
+        return "<div data-wact='" + x.id + "' style='margin-top:7px; border-left:5px solid " + actClass(x).color + "; padding-left:8px; cursor:pointer'><b>" + escapeHtml(actDisplayName(x, p ? p.title : null)) + "</b>"
           + "<div class='meta'>✓ " + (x.distM != null ? (x.distM / 1000).toFixed(1) + "km ／ " : "") + fmtDur(x.durSec) + " ／ NP " + (x.np != null ? x.np + "W" : "-") + " ／ IF " + (ifv != null ? ifv : "-") + " ／ TSS " + (x.tss != null ? Math.round(x.tss) : "-") + "</div>"
           + "<canvas class='feed-cv' data-spark='" + x.id + "'></canvas></div>";
       }).join("");
@@ -2333,6 +2396,7 @@ async function renderWeek() {
   $("weekTotals").textContent = "週合計：計画 " + fmtDur(wkPlanDur) + " / TSS " + Math.round(wkPlanTss) + " ・ 実績 " + fmtDur(wkActDur) + " / TSS " + Math.round(wkActTss);
   const actById = {}; acts.forEach(x => actById[x.id] = x);
   $("weekGrid").querySelectorAll("canvas[data-spark]").forEach(cv => drawFeedProfile(cv, actById[cv.dataset.spark]));
+  $("weekGrid").querySelectorAll("[data-wact]").forEach(el => el.onclick = e => { e.stopPropagation(); showDetail(el.dataset.wact); });
   $("weekGrid").querySelectorAll("canvas.planprof").forEach(cv => { const p = planMap[cv.dataset.planprof]; if (p) drawProfile(p.steps || [], ftp, cv); });
   $("weekGrid").querySelectorAll("[data-strength-wrap]").forEach(w => w.onclick = e => e.stopPropagation());
   $("weekGrid").querySelectorAll("[data-strength]").forEach(chk => chk.onchange = () => setStrength(chk.dataset.strength, chk.checked));
