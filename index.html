@@ -106,7 +106,7 @@
 </head>
 <body>
 <header>
-  <h1>🚴 RideLog</h1><span class="ver">v3.18（週表示プロファイルをホームと統一）</span>
+  <h1>🚴 RideLog</h1><span class="ver">v3.19（筋トレメニュー表示）</span>
 </header>
 <nav id="tabbar">
   <button data-nav="home" class="on">🏠 ホーム</button>
@@ -656,6 +656,25 @@ function strengthChkHtml(date, rmap, plan) {
   if (!planHasStrength(plan)) return "";
   const done = strengthDoneFor(date, rmap);
   return "<div style='margin-top:6px' data-strength-wrap='" + date + "'><label style='cursor:pointer'><input type='checkbox' data-strength='" + date + "'" + (done ? " checked" : "") + "> 筋トレ実施</label></div>";
+}
+// 筋トレメニュー（スペース「トレーニングレビュー」の strengthExercises／プラン文書と同一内容。メニューが変わったらここも合わせる）
+const STRENGTH_EXERCISES = [
+  "ブルガリアンスプリットスクワット：左右各8回 × 3セット",
+  "シングルレッグ・ヒップヒンジ（ルーマニアンデッドリフト自重版）：左右各10回 × 3セット",
+  "スクワット：15回 × 3セット（ゆっくり下ろす）",
+  "カーフレイズ（片脚）：左右各12回 × 2セット",
+  "プランク：45秒 × 3セット ＋ サイドプランク左右30秒 × 2セット"
+];
+function strengthMenuHtml(plan) {
+  if (!planHasStrength(plan)) return "";
+  const light = /軽め/.test(plan.title || "");
+  return "<div style='margin-top:6px; background:#f7f7f2; border:1px solid var(--line); border-radius:6px; padding:7px 9px'>"
+    + "<div style='font-weight:700'>🏋 筋トレメニュー（自宅・自重、約25分）" + (light ? "・軽め" : "") + "</div>"
+    + "<ol style='margin:5px 0 3px 18px; padding:0'>"
+    + STRENGTH_EXERCISES.map(e => "<li>" + escapeHtml(e) + "</li>").join("")
+    + "</ol>"
+    + (light ? "<div class='meta'>軽めの日：各種目1セット減らす</div>" : "<div class='meta'>回復週は各種目1セット減らして軽めに</div>")
+    + "<div class='meta'>痛みが出る種目は中止して翌週相談</div></div>";
 }
 
 async function fetchPlans(manual) {
@@ -2305,6 +2324,7 @@ async function renderWeek() {
       }).join("");
     }
     inner += strengthChkHtml(ds, rmapW, p);
+    inner += strengthMenuHtml(p);
     if (rmapW[ds]) inner += reviewHtml(rmapW[ds], true);
     html += "<div data-date='" + ds + "' style='border:1px solid " + (isToday ? "var(--green)" : "var(--line)") + "; border-radius:6px; padding:9px 10px; margin-bottom:8px; cursor:pointer; background:" + (isToday ? "#f2f7ea" : "#fff") + "'>" + inner + "</div>";
   }
