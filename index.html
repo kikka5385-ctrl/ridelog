@@ -91,7 +91,7 @@
 </head>
 <body>
 <header>
-  <h1>🚴 RideLog</h1><span class="ver">v3.7（パワーカーブ比較と連続読み取り）</span>
+  <h1>🚴 RideLog</h1><span class="ver">v3.8（計画更新の自動受信）</span>
 </header>
 <nav id="tabbar">
   <button data-nav="home" class="on">🏠 ホーム</button>
@@ -345,6 +345,7 @@
       <button id="pushSyncBtn">今すぐ送る</button>
       <button class="sub" id="pullSyncBtn">今すぐ受け取る</button>
       <button class="sub" id="fetchReviewsBtn">レビューを取得</button>
+      <button class="sub" id="fetchPlansBtn">計画更新を取得</button>
     </div>
     <div class="meta" id="syncStatus" style="margin-top:6px"></div>
   </div>
@@ -657,6 +658,34 @@ function strengthChkHtml(date, rmap, plan) {
   if (!planHasStrength(plan)) return "";
   const done = strengthDoneFor(date, rmap);
   return "<div style='margin-top:6px' data-strength-wrap='" + date + "'><label style='cursor:pointer'><input type='checkbox' data-strength='" + date + "'" + (done ? " checked" : "") + "> 筋トレ実施</label></div>";
+}
+
+async function fetchPlans(manual) {
+  const c = getSyncCfg();
+  if (!c) { if (manual) toast("先に同期設定を保存してください"); return; }
+  try {
+    const res = await fetch(c.url + "?token=" + encodeURIComponent(c.token) + "&kind=plans");
+    const data = await res.json();
+    if (data.error) throw new Error(data.error);
+    if (data.exists === false || !data.plans) { if (manual) toast("計画更新はまだ届いていません"); return; }
+    // 窓口（スペース側）が正本。対象の日付だけを差し替え、それ以外のデータには触れない。
+    // 適用中は同期の変更検知を止める（未送信の端末側変更はそのまま残り、通常同期で送られる）。
+    syncApplying = true;
+    let n = 0, removed = 0;
+    try {
+      for (const date of Object.keys(data.plans)) {
+        const v = data.plans[date];
+        if (v === null) { await dbPlanDel(date); removed++; }
+        else if (v && Array.isArray(v.steps)) { await dbPlanPut({ date: date, title: v.title || "", text: v.text || "", steps: v.steps, workoutId: v.workoutId }); n++; }
+      }
+    } finally { syncApplying = false; }
+    localStorage.setItem("ridelog.plansLastFetch", new Date().toISOString());
+    if (manual || n || removed) toast("計画更新を反映しました（差し替え " + n + "件" + (removed ? "・解除 " + removed + "件" : "") + "）");
+    if (window.renderDashboard) window.renderDashboard();
+    renderCalendar();
+  } catch (e) {
+    if (manual) toast("計画更新の取得に失敗しました: " + e.message);
+  }
 }
 
 async function fetchReviews(manual) {
@@ -1651,10 +1680,13 @@ $("saveSyncBtn").onclick = () => {
 $("pushSyncBtn").onclick = () => pushSync(true);
 $("pullSyncBtn").onclick = () => pullSync(true);
 $("fetchReviewsBtn").onclick = () => fetchReviews(true);
+$("fetchPlansBtn").onclick = () => fetchPlans(true);
 { // 起動時：レビューも自動取得（10分以上あいていれば）
   const c = getSyncCfg();
   const lastRf = localStorage.getItem("ridelog.reviewsLastFetch");
   if (c && (!lastRf || Date.now() - new Date(lastRf).getTime() > 600000)) setTimeout(() => fetchReviews(false), 3500);
+  const lastPf = localStorage.getItem("ridelog.plansLastFetch");
+  if (c && (!lastPf || Date.now() - new Date(lastPf).getTime() > 600000)) setTimeout(() => fetchPlans(false), 4500);
 }
 if (getSyncCfg()) {
   $("syncUrl").value = localStorage.getItem("ridelog.syncUrl") || "";
