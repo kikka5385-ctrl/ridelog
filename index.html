@@ -93,7 +93,7 @@
 </head>
 <body>
 <header>
-  <h1>🚴 RideLog</h1><span class="ver">v3.11（レビュー依頼の合図）</span>
+  <h1>🚴 RideLog</h1><span class="ver">v3.12（RPE共有の修正）</span>
 </header>
 <nav id="tabbar">
   <button data-nav="home" class="on">🏠 ホーム</button>
@@ -1659,10 +1659,15 @@ async function applyPayload(data) {
     for (const item of data.activities) {
       const local = localById[item.id];
       if (!local) { await dbPut(item); added++; }
-      else if ((item.rpeUpdatedAt || "") > (local.rpeUpdatedAt || "") && (item.rpe ?? null) !== (local.rpe ?? null)) {
-        // RPEだけは既存の記録にも反映する（新しい方を採用）
-        local.rpe = item.rpe ?? null; local.rpeUpdatedAt = item.rpeUpdatedAt;
-        await dbPut(local);
+      else {
+        // RPEだけは既存の記録にも反映する：更新時刻が新しい方を採用。
+        // 時刻がない同士（v3.9より前に入力された分）では、未入力より入力済みを優先し、それも同じなら同期側を優先する
+        const ir = item.rpe ?? null, lr = local.rpe ?? null;
+        const it = item.rpeUpdatedAt || "", lt = local.rpeUpdatedAt || "";
+        if (ir !== lr && (it > lt || (it === lt && ir !== null))) {
+          local.rpe = ir; local.rpeUpdatedAt = item.rpeUpdatedAt;
+          await dbPut(local);
+        }
       }
     }
     let extra = "";
@@ -2598,6 +2603,14 @@ if ("serviceWorker" in navigator && location.protocol.startsWith("http")) {
   navigator.serviceWorker.register("sw.js").catch(() => {});
 }
 // FTP未設定のまま取り込まれた記録（旧版の不具合）を、RideLog側のFTPで計算し直す
+(async function repairRpeStamps() {
+  try {
+    const all = await dbAll();
+    for (const a of all) {
+      if (a.rpe != null && !a.rpeUpdatedAt) { a.rpeUpdatedAt = "2000-01-01T00:00:00.000Z"; await dbPut(a); }
+    }
+  } catch (e) { /* 失敗しても起動は続ける */ }
+})();
 (async function repairFtpRecords() {
   try {
     const ftp = getFtp();
