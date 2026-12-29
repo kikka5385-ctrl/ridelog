@@ -106,7 +106,7 @@
 </head>
 <body>
 <header>
-  <h1>🚴 RideLog</h1><span class="ver">v3.23（W'推定は直近3カ月）</span>
+  <h1>🚴 RideLog</h1><span class="ver">v3.24（レビュー訂正が戻る問題の修正）</span>
 </header>
 <nav id="tabbar">
   <button data-nav="home" class="on">🏠 ホーム</button>
@@ -720,11 +720,16 @@ async function fetchReviews(manual) {
     let n = 0;
     const local = strengthLocal();
     let localChanged = false;
-    for (const date of Object.keys(data.reviews)) {
-      await dbReviewPut(Object.assign({ date: date }, data.reviews[date])); n++;
-      // スペース側に反映済みの筋トレチェックは、手元の保留分を片付ける
-      if (local[date] && !!data.reviews[date].strengthDone === local[date].done) { delete local[date]; localChanged = true; }
-    }
+    // レビューファイルが正本：無条件に上書きする。適用中は同期の変更検知を止める
+    // （レビュー取得のたびに未送信扱いになって自動送信が走り、古い同期コピーと競合するのを防ぐ）
+    syncApplying = true;
+    try {
+      for (const date of Object.keys(data.reviews)) {
+        await dbReviewPut(Object.assign({ date: date }, data.reviews[date])); n++;
+        // スペース側に反映済みの筋トレチェックは、手元の保留分を片付ける
+        if (local[date] && !!data.reviews[date].strengthDone === local[date].done) { delete local[date]; localChanged = true; }
+      }
+    } finally { syncApplying = false; }
     if (localChanged) localStorage.setItem("ridelog.strengthChecks", JSON.stringify(local));
     localStorage.setItem("ridelog.reviewsLastFetch", new Date().toISOString());
     if (manual) toast("レビューを " + n + " 件取得しました");
@@ -1732,7 +1737,16 @@ async function applyPayload(data) {
     let extra = "";
     if (Array.isArray(data.plans)) { for (const p of data.plans) await dbPlanPut(p); extra += "・計画 " + data.plans.length + "件"; }
     if (Array.isArray(data.workouts)) { for (const w of data.workouts) await dbWorkoutPut(w); extra += "・ワークアウト " + data.workouts.length + "件"; }
-    if (Array.isArray(data.reviews)) { for (const r of data.reviews) await dbReviewPut(r); extra += "・レビュー " + data.reviews.length + "件"; }
+    if (Array.isArray(data.reviews)) {
+      // レビューの正本は窓口のレビューファイル（fetchReviews）だけ。同期・バックアップ経由では
+      // 「まだ持っていない日」を補うだけにして、既存のレビューは決して上書きしない。
+      // （2026-12-29の不具合対策：訂正前のレビューが同期コピーに残り、受信のたびに訂正が戻ってしまった）
+      const have = {};
+      (await dbReviewsAll()).forEach(r => have[r.date] = 1);
+      let addedR = 0;
+      for (const r of data.reviews) { if (r && r.date && !have[r.date]) { await dbReviewPut(r); addedR++; } }
+      if (addedR) extra += "・レビュー " + addedR + "件";
+    }
     if (data.strengthChecks && typeof data.strengthChecks === "object") {
       const local = strengthLocal();
       for (const d of Object.keys(data.strengthChecks)) {
