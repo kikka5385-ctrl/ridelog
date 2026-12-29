@@ -93,7 +93,7 @@
 </head>
 <body>
 <header>
-  <h1>🚴 RideLog</h1><span class="ver">v3.9（RPE同期・週区切り・カロリー・当日時点の記録）</span>
+  <h1>🚴 RideLog</h1><span class="ver">v3.11（レビュー依頼の合図）</span>
 </header>
 <nav id="tabbar">
   <button data-nav="home" class="on">🏠 ホーム</button>
@@ -747,6 +747,7 @@ async function importFiles(fileList) {
       const item = summarize(parsed, files[i].name, ftp);
       if (await dbHas(item.id)) { skipped++; continue; }
       await dbPut(item); added++;
+      signalReviewActivity(item.icuId || item.id, item.date, item.name);
     } catch (e) { failed++; if (errs.length < 5) errs.push(files[i].name + ": " + e.message); }
   }
   $("progBar").value = 100;
@@ -847,13 +848,13 @@ async function showDetail(id) {
   const inten = intensityOf(a);
   const stats = [
     ["時間", fmtDur(a.durSec)], ["距離", a.distM != null ? (a.distM / 1000).toFixed(2) + "km" : "-"],
-    ["NP", a.np != null ? a.np + "W" : "-"], ["TSS", a.tss != null ? a.tss + "（FTP " + a.ftpUsed + "W）" : "-"],
-    ["Intensity", inten != null ? inten + "%（NP÷FTP）" : "-"],
+    ["NP", a.np != null ? a.np + "W" : "-"], ["TSS", a.tss != null ? a.tss : "-"],
+    ["Intensity", inten != null ? inten + "%" : "-"],
     ["平均パワー", a.avgPower != null ? a.avgPower + "W" : "-"], ["最大パワー", a.maxPower != null ? a.maxPower + "W" : "-"],
-    ["Power/HR", powerHrOf(a) != null ? powerHrOf(a) + "（平均パワー÷平均心拍）" : "-"], ["Efficiency", efficiencyOf(a) != null ? efficiencyOf(a) + "（NP÷平均心拍）" : "-"],
-    ["平均心拍", a.avgHr != null ? a.avgHr + "bpm（最大の" + hrPct(a.avgHr) + "%）" : "-"], ["最大心拍", a.maxHr != null ? a.maxHr + "bpm（最大の" + hrPct(a.maxHr) + "%）" : "-"],
+    ["Power/HR", powerHrOf(a) != null ? powerHrOf(a) : "-"], ["Efficiency", efficiencyOf(a) != null ? efficiencyOf(a) : "-"],
+    ["平均心拍", a.avgHr != null ? a.avgHr + "bpm（" + hrPct(a.avgHr) + "%）" : "-"], ["最大心拍", a.maxHr != null ? a.maxHr + "bpm（" + hrPct(a.maxHr) + "%）" : "-"],
     ["平均ケイデンス", a.avgCad != null ? a.avgCad + "rpm" : "-"], ["開始", fmtDateTime(a.start)],
-    ["消費カロリー", kcalOf(a) != null ? kcalOf(a).toLocaleString() + " kcal（仕事量からの換算）" : "-"],
+    ["消費カロリー", kcalOf(a) != null ? kcalOf(a).toLocaleString() + " kcal" : "-"],
     ["体重（その日時点）", weightAt(a.date) != null ? weightAt(a.date) + "kg" : "記録なし"],
     ["FTP（その日時点）", (a.ftpUsed != null ? a.ftpUsed : ftpAt(a.date)) + "W"],
     ["W'（設定値）", Number(localStorage.getItem("ridelog.wprime") || 20000).toLocaleString() + " J（" + (Number(localStorage.getItem("ridelog.wprime") || 20000) / 1000) + " kJ）"]
@@ -1540,6 +1541,21 @@ $("fetchWeightBtn").onclick = () => fetchIntervalsWeight(true);
 
 /* ================= intervals.icu連携（アクティビティ自動取り込み） ================= */
 function icuAuth() { return { "Authorization": "Basic " + btoa("API_KEY:" + getIntervalsKey()) }; }
+async function signalReviewActivity(activityId, date, name) {
+  // 新しいアクティビティを取り込んだら、レビュー担当への合図を窓口へ送る（失敗しても取り込みは止めない）
+  // 直近のものだけを対象にする（過去分の一括取り込みで合図が溢れないように）
+  try {
+    if (!activityId || !date) return;
+    const today = fmtDate(Math.floor(Date.now() / 1000));
+    const min = fmtDate(Math.floor(Date.now() / 1000) - 3 * 86400);
+    if (date < min || date > today) return;
+    const c = getSyncCfg(); if (!c) return;
+    await fetch(c.url + "?token=" + encodeURIComponent(c.token), {
+      method: "POST",
+      body: JSON.stringify({ app: "ridelog-signal", activityId: String(activityId), date: date, name: name || "", signaledAt: new Date().toISOString() })
+    });
+  } catch (e) { /* 合図の失敗は無視する（19:30の日次レビューが拾う） */ }
+}
 function icuImportedIds() { try { return new Set(JSON.parse(localStorage.getItem("ridelog.icuImported") || "[]")); } catch (e) { return new Set(); } }
 function icuFailedMap() { try { return JSON.parse(localStorage.getItem("ridelog.icuFailed") || "{}"); } catch (e) { return {}; } }
 async function maybeGunzip(buf) {
@@ -1586,8 +1602,9 @@ async function importFromIntervals(manual) {
         if (!buf) throw new Error("ファイル取得不可（" + lastErr + "）");
         const rec = summarize(parseFit(buf), (a.name || "intervals") + ".fit", getFtp());
         rec.extSource = "intervals:" + aid;
+        rec.icuId = aid;
         const exist = await dbHas(rec.id);
-        if (exist) dup++; else { await dbPut(rec); added++; }
+        if (exist) dup++; else { await dbPut(rec); added++; signalReviewActivity(aid, rec.date, a.name || rec.name); }
         imported.add(aid);
         delete failed[aid];
       } catch (e) {
