@@ -78,6 +78,8 @@
   .home-feed { grid-area: feed; }
 }
 .feed-date { font-weight:700; margin:16px 0 6px; color:var(--ink); }
+.feed-week { margin:20px 0 4px; padding:7px 10px; background:var(--card2, #eef3e6); border:1px solid var(--line); border-radius:8px; font-size:12.5px; line-height:1.55; }
+.feed-week b { font-size:13px; }
 .feed-card { background:var(--card); border:1px solid var(--line); border-left:6px solid #999; border-radius:8px; padding:10px 12px; margin-bottom:10px; cursor:pointer; }
 .feed-card .nm { font-weight:700; font-size:1.02em; }
 .feed-stats { display:flex; gap:18px; flex-wrap:wrap; margin-top:8px; }
@@ -91,7 +93,7 @@
 </head>
 <body>
 <header>
-  <h1>🚴 RideLog</h1><span class="ver">v3.8（計画更新の自動受信）</span>
+  <h1>🚴 RideLog</h1><span class="ver">v3.9（RPE同期・週区切り・カロリー・当日時点の記録）</span>
 </header>
 <nav id="tabbar">
   <button data-nav="home" class="on">🏠 ホーム</button>
@@ -850,7 +852,11 @@ async function showDetail(id) {
     ["平均パワー", a.avgPower != null ? a.avgPower + "W" : "-"], ["最大パワー", a.maxPower != null ? a.maxPower + "W" : "-"],
     ["Power/HR", powerHrOf(a) != null ? powerHrOf(a) + "（平均パワー÷平均心拍）" : "-"], ["Efficiency", efficiencyOf(a) != null ? efficiencyOf(a) + "（NP÷平均心拍）" : "-"],
     ["平均心拍", a.avgHr != null ? a.avgHr + "bpm（最大の" + hrPct(a.avgHr) + "%）" : "-"], ["最大心拍", a.maxHr != null ? a.maxHr + "bpm（最大の" + hrPct(a.maxHr) + "%）" : "-"],
-    ["平均ケイデンス", a.avgCad != null ? a.avgCad + "rpm" : "-"], ["開始", fmtDateTime(a.start)]
+    ["平均ケイデンス", a.avgCad != null ? a.avgCad + "rpm" : "-"], ["開始", fmtDateTime(a.start)],
+    ["消費カロリー", kcalOf(a) != null ? kcalOf(a).toLocaleString() + " kcal（仕事量からの換算）" : "-"],
+    ["体重（その日時点）", weightAt(a.date) != null ? weightAt(a.date) + "kg" : "記録なし"],
+    ["FTP（その日時点）", (a.ftpUsed != null ? a.ftpUsed : ftpAt(a.date)) + "W"],
+    ["W'（設定値）", Number(localStorage.getItem("ridelog.wprime") || 20000).toLocaleString() + " J（" + (Number(localStorage.getItem("ridelog.wprime") || 20000) / 1000) + " kJ）"]
   ];
   $("dStats").innerHTML = stats.map(([k, v]) => "<div class='stat'><div class='k'>" + k + "</div><div class='v'>" + v + "</div></div>").join("");
   const rmapDet = await dbReviewMap();
@@ -864,6 +870,7 @@ async function showDetail(id) {
   $("rpeSel").onchange = async () => {
     const v = $("rpeSel").value ? Number($("rpeSel").value) : null;
     a.rpe = v;
+    a.rpeUpdatedAt = new Date().toISOString();
     await dbPut(a);
     $("rpeSaved").textContent = v ? "記録済み：RPE " + v : "";
     toast(v ? "RPE " + v + " を記録しました" : "RPEを未入力に戻しました");
@@ -1102,7 +1109,7 @@ function drawPowerCurve(a) {
   ctx.beginPath();
   pts.forEach((p, i) => { const px = xOf(p.sec), py = yOf(p.v); i ? ctx.lineTo(px, py) : ctx.moveTo(px, py); });
   ctx.strokeStyle = "#3c6e1f"; ctx.lineWidth = 1.6; ctx.stroke();
-  pts.forEach(p => { ctx.beginPath(); ctx.arc(xOf(p.sec), yOf(p.v), 2.2, 0, Math.PI * 2); ctx.fillStyle = "#3c6e1f"; ctx.fill(); });
+  pts.forEach(p => { if (!PC_CAND.includes(p.sec)) return; ctx.beginPath(); ctx.arc(xOf(p.sec), yOf(p.v), 2.2, 0, Math.PI * 2); ctx.fillStyle = "#3c6e1f"; ctx.fill(); });
   const hi = (window._pcHiFor === a.id && window._pcHi) ? window._pcHi : null;
   const fmtSec = sec => sec < 60 ? sec + "秒" : (sec % 60 === 0 ? (sec / 60) + "分" : Math.floor(sec / 60) + "分" + (sec % 60) + "秒");
   if (hi) {
@@ -1144,6 +1151,31 @@ function actDisplayName(a, planTitle) {
 function ifOf(a) { return (a.np != null && a.ftpUsed) ? Math.round(a.np / a.ftpUsed * 100) / 100 : null; }
 function powerHrOf(a) { return (a.avgPower != null && a.avgHr) ? Math.round(a.avgPower / a.avgHr * 100) / 100 : null; }
 function efficiencyOf(a) { return (a.np != null && a.avgHr) ? Math.round(a.np / a.avgHr * 100) / 100 : null; }
+function kcalOf(a) {
+  // 消費カロリー：仕事量（kJ）からの換算（効率約24%のため kJ ≒ kcal として表示）。結果はメモ化する
+  const cache = window._kcalCache || (window._kcalCache = {});
+  const key = a.id + ":" + (a.durSec || 0);
+  if (key in cache) return cache[key];
+  let out = null;
+  if (a.series && a.series.power && a.series.power.some(v => v != null)) {
+    let kj = 0; for (const v of a.series.power) if (v != null) kj += v * (a.series.step || 1);
+    out = Math.round(kj / 1000);
+  } else {
+    const ap = a.avgPower != null ? a.avgPower : a.np;
+    if (ap != null && a.durSec) out = Math.round(ap * a.durSec / 1000);
+  }
+  cache[key] = out;
+  return out;
+}
+function weightAt(dateStr) {
+  const hist = getHist("ridelog.weightHistory").filter(h => h.date <= dateStr).sort((a, b) => a.date < b.date ? -1 : 1);
+  return hist.length ? hist[hist.length - 1].kg : null;
+}
+function mondayOf(dateStr) {
+  const d = new Date(dateStr + "T00:00:00");
+  const dow = (d.getDay() + 6) % 7; d.setDate(d.getDate() - dow);
+  return fmtDate(Math.floor(d.getTime() / 1000));
+}
 function bestPowerFromSeries(a, secs) {
   if (a.series && a.series.power && a.series.power.some(v => v != null)) {
     const pts = a.series.power.map((v, i) => ({ t: i * (a.series.step || 1), v: v }));
@@ -1296,8 +1328,42 @@ function renderFeed() {
   const { acts, rmap, planByDate, todayStr } = ctx;
   const sorted = acts.slice().sort((a, b) => b.start - a.start);
   const shown = sorted.slice(0, window._feedLimit);
-  let html = "", lastDate = null;
+  // 週ごとの集計（表示分だけでなく、その週の全アクティビティで集計する）
+  const wkAgg = {}, dailyTss = {};
+  let firstActDate = null;
+  for (const x of acts) {
+    const wk = mondayOf(x.date);
+    const g = wkAgg[wk] || (wkAgg[wk] = { sec: 0, tss: 0, kcal: 0 });
+    g.sec += x.durSec || 0; g.tss += x.tss || 0; g.kcal += kcalOf(x) || 0;
+    if (x.tss) dailyTss[x.date] = (dailyTss[x.date] || 0) + x.tss;
+    if (!firstActDate || x.date < firstActDate) firstActDate = x.date;
+  }
+  const fitByDate = {};
+  if (firstActDate) for (const f of computeFitness(dailyTss, firstActDate, todayStr)) fitByDate[f.date] = f;
+  const fitAt = ds => { // その日以前で一番新しいフィットネス値
+    let d = new Date(ds + "T00:00:00");
+    for (let i = 0; i < 3700; i++) { const k = fmtDate(Math.floor(d.getTime() / 1000)); if (fitByDate[k]) return fitByDate[k]; d.setDate(d.getDate() - 1); }
+    return null;
+  };
+  const weekHeader = wk => {
+    const g = wkAgg[wk]; if (!g) return "";
+    const mon = new Date(wk + "T00:00:00"); const sun = new Date(mon); sun.setDate(sun.getDate() + 6);
+    const sunStr = fmtDate(Math.floor(sun.getTime() / 1000));
+    const prevSun = new Date(sun); prevSun.setDate(prevSun.getDate() - 7);
+    const fEnd = fitAt(sunStr), fPrev = fitAt(fmtDate(Math.floor(prevSun.getTime() / 1000)));
+    const lbl = (wk.slice(5).replace("-", "/")) + "〜" + (sunStr.slice(5).replace("-", "/")) + " の週";
+    let fit = "";
+    if (fEnd) {
+      const dCtl = fPrev ? fEnd.ctl - fPrev.ctl : null;
+      fit = " ｜ 週末時点 CTL " + fEnd.ctl.toFixed(1) + "／ATL " + fEnd.atl.toFixed(1) + "／TSB " + (fEnd.tsb >= 0 ? "+" : "") + fEnd.tsb.toFixed(1)
+        + (dCtl != null ? "（CTL 前週比 " + (dCtl >= 0 ? "+" : "") + dCtl.toFixed(1) + "）" : "");
+    }
+    return "<div class='feed-week'><b>" + lbl + "</b> ｜ 活動時間 " + fmtDur(g.sec) + " ｜ TSS " + Math.round(g.tss) + fit + " ｜ 消費 " + g.kcal.toLocaleString() + " kcal</div>";
+  };
+  let html = "", lastDate = null, lastWeek = null;
   for (const x of shown) {
+    const wk = mondayOf(x.date);
+    if (wk !== lastWeek) { html += weekHeader(wk); lastWeek = wk; lastDate = null; }
     if (x.date !== lastDate) { html += "<div class='feed-date'>" + feedDateLabel(x.date, todayStr) + "</div>"; lastDate = x.date; }
     const r = rmap[x.date];
     const cls = actClass(x);
@@ -1326,6 +1392,8 @@ function renderFeed() {
       + (x.avgHr != null ? " ／ 平均心拍 " + Math.round(x.avgHr) + " bpm" : "")
       + (spd != null ? " ／ 平均速度 " + spd + " km/h" : "")
       + (gain != null ? " ／ 獲得標高 " + gain + " m" : "")
+      + (kcalOf(x) != null ? " ／ 消費 " + kcalOf(x).toLocaleString() + " kcal" : "")
+      + (x.rpe ? " ／ RPE " + x.rpe : "")
       + "</div>"
       + (r && r.comment ? "<div class='feed-cmt'>" + escapeHtml(r.comment.split("\n")[0]) + "</div>" : "")
       + "</div>";
@@ -1569,7 +1637,17 @@ async function applyPayload(data) {
   syncApplying = true;
   try {
     let added = 0;
-    for (const item of data.activities) { if (!(await dbHas(item.id))) { await dbPut(item); added++; } }
+    const localById = {};
+    (await dbAll()).forEach(x => localById[x.id] = x);
+    for (const item of data.activities) {
+      const local = localById[item.id];
+      if (!local) { await dbPut(item); added++; }
+      else if ((item.rpeUpdatedAt || "") > (local.rpeUpdatedAt || "") && (item.rpe ?? null) !== (local.rpe ?? null)) {
+        // RPEだけは既存の記録にも反映する（新しい方を採用）
+        local.rpe = item.rpe ?? null; local.rpeUpdatedAt = item.rpeUpdatedAt;
+        await dbPut(local);
+      }
+    }
     let extra = "";
     if (Array.isArray(data.plans)) { for (const p of data.plans) await dbPlanPut(p); extra += "・計画 " + data.plans.length + "件"; }
     if (Array.isArray(data.workouts)) { for (const w of data.workouts) await dbWorkoutPut(w); extra += "・ワークアウト " + data.workouts.length + "件"; }
