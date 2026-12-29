@@ -106,7 +106,7 @@
 </head>
 <body>
 <header>
-  <h1>🚴 RideLog</h1><span class="ver">v3.22（W'自動推定）</span>
+  <h1>🚴 RideLog</h1><span class="ver">v3.23（W'推定は直近3カ月）</span>
 </header>
 <nav id="tabbar">
   <button data-nav="home" class="on">🏠 ホーム</button>
@@ -830,7 +830,10 @@ function fitCpModel(pts) {
 }
 async function estimateWprime() {
   const acts = await dbAll();
-  const withPower = acts.filter(a => a.series && a.series.power && a.series.power.some(v => v != null));
+  // 推定に使うのは直近3カ月以内の記録だけ（2026-12-29、石田さんの指示）
+  const cutD = new Date(); cutD.setMonth(cutD.getMonth() - 3);
+  const cutoff = fmtDate(Math.floor(cutD.getTime() / 1000));
+  const withPower = acts.filter(a => a.date >= cutoff && a.series && a.series.power && a.series.power.some(v => v != null));
   const pts = [];
   for (const t of WPRIME_DURS) {
     let best = null;
@@ -840,17 +843,19 @@ async function estimateWprime() {
   const fit = fitCpModel(pts);
   if (!fit) return null;
   fit.basedOn = withPower.length;
+  fit.windowMonths = 3;
+  fit.windowFrom = cutoff;
   fit.computedAt = new Date().toISOString();
   try { localStorage.setItem("ridelog.wprimeEst", JSON.stringify(fit)); } catch (e) {}
   return fit;
 }
-function getWprimeEst() { try { return JSON.parse(localStorage.getItem("ridelog.wprimeEst") || "null"); } catch (e) { return null; } }
+function getWprimeEst() { try { const est = JSON.parse(localStorage.getItem("ridelog.wprimeEst") || "null"); return (est && est.windowMonths === 3) ? est : null; } catch (e) { return null; } }
 function renderWprimeEst() {
   const out = $("wprimeEstOut"); if (!out) return;
   const est = getWprimeEst();
-  if (!est) { out.textContent = "全アクティビティのパワー実績（3〜20分のベスト）からCPモデルで推定します。推定値は自動では反映されず、「推定値を使う」を押したときだけ設定値になります（手入力優先）。"; return; }
+  if (!est) { out.textContent = "直近3カ月以内のパワー実績（3〜20分のベスト）からCPモデルで推定します。推定値は自動では反映されず、「推定値を使う」を押したときだけ設定値になります（手入力優先）。"; return; }
   const d = new Date(est.computedAt);
-  out.innerHTML = "推定：CP " + est.cp + "W ／ W' " + (est.wp / 1000) + "kJ（当てはまり R²=" + est.r2 + "、パワー記録 " + est.basedOn + "件・" + est.points + "点から、" + (d.getMonth() + 1) + "/" + d.getDate() + " 計算） "
+  out.innerHTML = "推定：CP " + est.cp + "W ／ W' " + (est.wp / 1000) + "kJ（当てはまり R²=" + est.r2 + "、直近3カ月（" + est.windowFrom + "以降）のパワー記録 " + est.basedOn + "件・" + est.points + "点から、" + (d.getMonth() + 1) + "/" + d.getDate() + " 計算） "
     + "<button class='sub' id='adoptWprimeBtn'>推定値を使う（W'を " + (est.wp / 1000) + "kJ に設定）</button>";
   $("adoptWprimeBtn").onclick = () => {
     localStorage.setItem("ridelog.wprime", est.wp);
