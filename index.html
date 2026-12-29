@@ -106,7 +106,7 @@
 </head>
 <body>
 <header>
-  <h1>🚴 RideLog</h1><span class="ver">v3.15（月表示：実績タップで詳細へ）</span>
+  <h1>🚴 RideLog</h1><span class="ver">v3.16（戻る操作対応）</span>
 </header>
 <nav id="tabbar">
   <button data-nav="home" class="on">🏠 ホーム</button>
@@ -922,12 +922,12 @@ async function showDetail(id) {
     pcSel.onchange = () => { localStorage.setItem("ridelog.pcCompareWeeks", pcSel.value); window._pcComparePts = undefined; drawPowerCurve(a); };
   }
 }
-$("backBtn").onclick = () => { showPage(lastPage); renderList(); };
+$("backBtn").onclick = () => { goAppBack(); };
 $("delBtn").onclick = async () => {
   if (!currentId) return;
   if (!confirm("この記録を削除しますか？")) return;
   await dbDel(currentId); currentId = null;
-  showPage(lastPage);
+  showPage(lastPage, { replace: true });
   toast("削除しました"); renderList();
 };
 
@@ -2674,10 +2674,21 @@ renderWeek();
 const _renderWeekHook = window.renderAnalysis;
 window.renderAnalysis = async function () { if (_renderWeekHook) await _renderWeekHook(); renderWeek(); renderWorkouts(); if (window.renderDashboard) window.renderDashboard(); };
 
-/* ================= ページ遷移 ================= */
+/* ================= ページ遷移（ブラウザ／端末の戻る操作対応） ================= */
 let lastPage = "home";
-function showPage(name) {
+let currentPage = "home";
+let navSeq = 0;
+let navRestoring = false;
+let navStack = [{ ridelog: true, page: "home", seq: 0, id: null }];
+try { history.replaceState(navStack[0], ""); } catch (e) {}
+function navStateFor(name) {
+  return { ridelog: true, page: name, seq: ++navSeq, id: name === "detail" ? currentId : null };
+}
+function showPage(name, opts) {
+  opts = opts || {};
+  const prevPage = currentPage;
   if (name !== "detail") lastPage = name;
+  currentPage = name;
   document.querySelectorAll(".page").forEach(s => s.classList.toggle("on", s.dataset.page === name));
   document.querySelectorAll("#tabbar button").forEach(b => b.classList.toggle("on", b.dataset.nav === name));
   window.scrollTo(0, 0);
@@ -2685,7 +2696,40 @@ function showPage(name) {
   if (name === "calendar") renderCalendar();
   if (name === "workouts") renderWorkouts();
   if (name === "home" && window.renderDashboard) window.renderDashboard();
+  if (opts.skipPush || navRestoring) return;
+  const top = navStack[navStack.length - 1];
+  if (prevPage === name) {
+    // 同じページ内での再表示は履歴に積まない。ただし詳細→別の詳細は積む
+    if (name !== "detail" || !top || top.id === currentId) return;
+  }
+  const st = navStateFor(name);
+  try {
+    if (opts.replace) { history.replaceState(st, ""); navStack[navStack.length - 1] = st; }
+    else { history.pushState(st, ""); navStack.push(st); }
+  } catch (e) { /* 履歴が使えない環境では従来どおり表示切替のみ */ }
 }
+function goAppBack() {
+  if (navStack.length > 1) { history.back(); }
+  else showPage(lastPage);
+}
+window.addEventListener("popstate", async e => {
+  const st = e.state;
+  if (!st || !st.ridelog) {
+    navStack = [{ ridelog: true, page: "home", seq: 0, id: null }];
+    showPage("home", { skipPush: true });
+    return;
+  }
+  const idx = navStack.findIndex(s => s.seq === st.seq);
+  if (idx >= 0) navStack.length = idx + 1; else navStack = [st];
+  if (st.page === "detail" && st.id) {
+    navRestoring = true;
+    await showDetail(st.id);
+    navRestoring = false;
+    if (!detailItem || detailItem.id !== st.id) showPage(lastPage, { skipPush: true });
+  } else {
+    showPage(st.page || "home", { skipPush: true });
+  }
+});
 document.querySelectorAll("#tabbar button").forEach(b => b.onclick = () => showPage(b.dataset.nav));
 $("wipeBtn").onclick = async () => {
   const all = await dbAll();
