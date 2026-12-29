@@ -106,7 +106,7 @@
 </head>
 <body>
 <header>
-  <h1>🚴 RideLog</h1><span class="ver">v3.14（カレンダー刷新）</span>
+  <h1>🚴 RideLog</h1><span class="ver">v3.15（月表示：実績タップで詳細へ）</span>
 </header>
 <nav id="tabbar">
   <button data-nav="home" class="on">🏠 ホーム</button>
@@ -2397,7 +2397,7 @@ async function renderMonth() {
         let best = null;
         for (const x of a.items) { const c = actClass(x); if (!best || (CLASS_RANK[c.color] || 0) > (CLASS_RANK[best.color] || 0)) best = c; }
         const nm = a.items.length === 1 ? escapeHtml(actDisplayName(a.items[0], p ? p.title : null)) : a.items.length + "件";
-        inner += "<div class='mp-act' style='border-left:4px solid " + (best ? best.color : "#999") + "'><span class='nm'>" + nm + "<br></span>" + fmtDur(a.dur) + " / TSS " + Math.round(a.tss) + "</div>";
+        inner += "<div class='mp-act' data-mact='" + ds + "' style='border-left:4px solid " + (best ? best.color : "#999") + "; cursor:pointer'><span class='nm'>" + nm + "<br></span>" + fmtDur(a.dur) + " / TSS " + Math.round(a.tss) + "</div>";
       }
       row += "<div class='mcell" + (out ? " out" : "") + (ds === todayStr ? " today" : "") + "' data-date='" + ds + "'" + (isRest ? " style='opacity:.55'" : "") + ">" + inner + "</div>";
     }
@@ -2407,6 +2407,17 @@ async function renderMonth() {
   $("monthGrid").innerHTML = html;
   $("monthLegend").textContent = FEED_LEGEND;
   $("monthDayPanel").classList.add("hidden");
+  const openDayActs = ds => {
+    const a = actMap[ds];
+    if (!a || !a.items.length) return;
+    if (a.items.length === 1) { showDetail(a.items[0].id); return; }
+    const items = a.items.slice().sort((x, y2) => y2.start - x.start);
+    $("monthDayPanel").innerHTML = "<b>" + ds + " のアクティビティ</b>" + items.map(x =>
+      "<div data-mact2='" + x.id + "' style='margin-top:6px; padding:6px 8px; border:1px solid var(--line); border-left:5px solid " + actClass(x).color + "; border-radius:6px; cursor:pointer'><b>" + escapeHtml(actDisplayName(x, planMap[ds] ? planMap[ds].title : null)) + "</b> <span class='meta'>" + fmtDur(x.durSec) + " / TSS " + (x.tss != null ? Math.round(x.tss) : "-") + "</span></div>").join("");
+    $("monthDayPanel").classList.remove("hidden");
+    $("monthDayPanel").querySelectorAll("[data-mact2]").forEach(el2 => el2.onclick = () => showDetail(el2.dataset.mact2));
+  };
+  $("monthGrid").querySelectorAll("[data-mact]").forEach(el => el.onclick = e => { e.stopPropagation(); openDayActs(el.dataset.mact); });
   $("monthGrid").querySelectorAll("[data-date]").forEach(el => el.onclick = () => {
     const ds = el.dataset.date;
     if (weekHasPlan[mondayOfStr(ds)]) {
@@ -2415,14 +2426,7 @@ async function renderMonth() {
       weekStart = d; calMode = "week"; renderCalendar();
       return;
     }
-    const a = actMap[ds];
-    if (!a || !a.items.length) return;
-    if (a.items.length === 1) { showDetail(a.items[0].id); return; }
-    const items = a.items.slice().sort((x, y2) => y2.start - x.start);
-    $("monthDayPanel").innerHTML = "<b>" + ds + " のアクティビティ</b>" + items.map(x =>
-      "<div class='feed-act' data-mact='" + x.id + "' style='margin-top:6px; border-left:5px solid " + actClass(x).color + "; padding:6px 8px; border:1px solid var(--line); border-left:5px solid " + actClass(x).color + "; border-radius:6px; cursor:pointer'><b>" + escapeHtml(actDisplayName(x, planMap[ds] ? planMap[ds].title : null)) + "</b> <span class='meta'>" + fmtDur(x.durSec) + " / TSS " + (x.tss != null ? Math.round(x.tss) : "-") + "</span></div>").join("");
-    $("monthDayPanel").classList.remove("hidden");
-    $("monthDayPanel").querySelectorAll("[data-mact]").forEach(el2 => el2.onclick = () => showDetail(el2.dataset.mact));
+    openDayActs(ds);
   });
 }
 $("modeWeek").onclick = () => { const d = new Date(); const dow = (d.getDay() + 6) % 7; d.setDate(d.getDate() - dow); d.setHours(0, 0, 0, 0); weekStart = d; calMode = "week"; renderCalendar(); };
