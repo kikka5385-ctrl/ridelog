@@ -57,6 +57,19 @@
   .mcell.out { opacity:.38; }
   .mcell.today { border-color:var(--green); background:#f2f7ea; }
   .mcell .nm { display:none; }
+  .mrow { display:flex; gap:4px; margin-bottom:4px; }
+  .mrow .mcell { flex:1; min-width:0; }
+  .mtot-h { display:none; }
+  .mtot { display:none; }
+  .mp-plan { font-size:10px; color:var(--green-d); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; margin-top:2px; }
+  .mp-act { font-size:10.5px; margin-top:2px; padding-left:4px; }
+  .wk-badge { font-size:9px; color:#fff; background:var(--green); border-radius:3px; padding:0 3px; margin-left:2px; vertical-align:1px; }
+  @media (min-width: 900px) {
+    .mtot-h { display:block; width:92px; flex:none; }
+    .mtot { display:block; width:92px; flex:none; font-size:11.5px; color:var(--mut); border:1px dashed var(--line); border-radius:6px; padding:5px 6px; }
+    .mp-plan { font-size:11.5px; white-space:normal; }
+    .mp-act { font-size:11.5px; }
+  }
   @media (max-width: 899px) { .mmpBlock { display:none; } .mmpBlock.sel { display:block; } }
   @media (min-width: 900px) { .mmpChips { display:none; } .mmpPeriods { display:grid; grid-template-columns:1fr 1fr; gap:0 16px; } }
   @media (min-width: 900px) { .mcell { min-height:78px; } .mcell .nm { display:block; } }
@@ -93,7 +106,7 @@
 </head>
 <body>
 <header>
-  <h1>🚴 RideLog</h1><span class="ver">v3.13（同期の上書き競合の修正・ホームの一覧削除）</span>
+  <h1>🚴 RideLog</h1><span class="ver">v3.14（カレンダー刷新）</span>
 </header>
 <nav id="tabbar">
   <button data-nav="home" class="on">🏠 ホーム</button>
@@ -119,7 +132,7 @@
 </section>
 <section class="page" data-page="calendar">
   <div class="card" id="planCard">
-    <h2>計画カレンダー</h2>
+    <h2>カレンダー</h2>
     <div class="row" style="justify-content:space-between">
       <span>
         <button class="sub" id="prevWeek">← 前</button>
@@ -127,30 +140,22 @@
         <button class="sub" id="nextWeek">次 →</button>
       </span>
       <span>
-        <span class="chip on" id="modeWeek">週</span>
-        <span class="chip" id="modeMonth">月</span>
+        <span class="chip" id="modeWeek">トレーニング計画</span>
+        <span class="chip on" id="modeMonth">月</span>
         <b id="weekLabel" style="margin-left:8px"></b>
       </span>
     </div>
     <div id="weekGrid" style="margin-top:10px"></div>
-    <div class="meta" style="margin-top:6px">実績の色は「どの強度帯が刺激されたか」で判定します（ゾーン分布の高強度帯の時間と割合で決めます）：
-      <span style="color:#7b1fa2">■</span> VO2・最大刺激＝Z5以上が8分以上かつ全体の8%以上
-      <span style="color:#c62828">■</span> 閾値刺激＝Z4以上が15分以上かつ12%以上
-      <span style="color:#d96c00">■</span> SST・テンポ刺激＝Z3以上が25分以上かつ25%以上
-      <span style="color:#c9a227">■</span> テンポ刺激＝Z3以上が10分以上かつ15%以上。
-      時間が足りなくても割合が非常に高い場合はその段階になります（VO2＝Z5以上が3分以上かつ30%以上、閾値＝Z4以上が5分以上かつ40%以上、SST＝Z3以上が10分以上かつ50%以上、テンポ＝Z3以上が5分以上かつ35%以上）。逆に、絶対時間が充分に長い場合は割合を満たさなくてもその段階になります（VO2＝Z5以上15分、閾値＝Z4以上30分、SST＝Z3以上45分、テンポ＝Z3以上20分）
-      <span style="color:#7ba05b">■</span> 低強度（Z2中心）＝それ以外
-      <span style="color:#999">■</span> 判定不可＝パワーなし。
-      Z2以下の時間は判定に使いません。Z2はエンデュランス目的の走行でも、インターバルの休憩・つなぎでも増えるため、平均の強さで見ると誤判定するからです。休憩が長くても本編が高強度ならその色になり、Z2中心の長いライドは緑のままになります。
-    </div>
-    <div id="monthBox" class="hidden" style="margin-top:10px">
+    <div id="monthBox" style="margin-top:10px">
       <div class="row" style="gap:4px; font-size:12px; color:var(--mut); text-align:center">
-        <span style="flex:1">月</span><span style="flex:1">火</span><span style="flex:1">水</span><span style="flex:1">木</span><span style="flex:1">金</span><span style="flex:1">土</span><span style="flex:1">日</span>
+        <span style="flex:1">月</span><span style="flex:1">火</span><span style="flex:1">水</span><span style="flex:1">木</span><span style="flex:1">金</span><span style="flex:1">土</span><span style="flex:1">日</span><span class="mtot-h"></span>
       </div>
-      <div id="monthGrid" style="display:grid; grid-template-columns:repeat(7,1fr); gap:4px; margin-top:4px"></div>
-      <div class="meta" style="margin-top:6px">日付をクリックすると、その週の表示に移ります。●＝計画あり、✓＝実績あり。</div>
+      <div id="monthGrid" style="margin-top:4px"></div>
+      <div id="monthDayPanel" class="hidden" style="margin-top:8px"></div>
+      <div class="meta" id="monthLegend" style="margin-top:8px"></div>
+      <div class="meta" style="margin-top:4px">計画のある週の日をタップすると「トレーニング計画」のその週へ移ります。</div>
     </div>
-    <div class="meta" style="margin-top:6px">日付をクリックすると、ワークアウトを配置できます。実績がある日は ✓ と実績TSSが出ます。</div>
+    <div id="weekTotals" class="meta" style="margin-top:6px"></div>
   </div>
 
 </section>
@@ -2245,22 +2250,60 @@ function buildZwo(title, steps, ftp) {
   }
   return '<?xml version="1.0" encoding="UTF-8"?>\n<workout_file>\n  <author>RideLog</author>\n  <name>' + xmlEsc(title || "RideLog Workout") + '</name>\n  <description>Created by RideLog</description>\n  <sportType>bike</sportType>\n  <workout>\n' + parts.join("\n") + '\n  </workout>\n</workout_file>\n';
 }
-/* --- 週表示 --- */
+/* --- 週表示（トレーニング計画） --- */
 let weekStart = (() => { const d = new Date(); const dow = (d.getDay() + 6) % 7; d.setDate(d.getDate() - dow); d.setHours(0, 0, 0, 0); return d; })();
 let editDate = null;
+function mondayOfStr(ds) { const d = new Date(ds + "T00:00:00"); const dow = (d.getDay() + 6) % 7; d.setDate(d.getDate() - dow); return fmtDate(Math.floor(d.getTime() / 1000)); }
+function planPeriod(plans) {
+  if (!plans.length) return null;
+  const dates = plans.map(p => p.date).sort();
+  return { firstMonday: mondayOfStr(dates[0]), lastMonday: mondayOfStr(dates[dates.length - 1]) };
+}
+function weekNoFor(ds, period) {
+  if (!period) return null;
+  const m = mondayOfStr(ds);
+  if (m < period.firstMonday || m > period.lastMonday) return null;
+  return Math.round((new Date(m + "T00:00:00") - new Date(period.firstMonday + "T00:00:00")) / 604800000) + 1;
+}
+function planSections(p, ftp) {
+  // 処方テキストを行単位で区間にし、解釈できない行はメモとして分ける
+  const secs = [], memos = [];
+  for (const raw of (p.text || "").split(/\r?\n/)) {
+    const line = raw.trim(); if (!line) continue;
+    const parsed = parsePrescription(line, ftp);
+    if (parsed.steps && parsed.steps.length) {
+      const tot = planTotals(parsed.steps, ftp);
+      let lo = null, hi = null;
+      for (const st of parsed.steps) {
+        const a = st.from != null ? st.from : st.watts, b = st.from != null ? st.to : st.watts;
+        lo = lo == null ? Math.min(a, b) : Math.min(lo, a, b);
+        hi = hi == null ? Math.max(a, b) : Math.max(hi, a, b);
+      }
+      const pct = lo === hi ? Math.round(lo / ftp * 100) + "%" : Math.round(lo / ftp * 100) + "〜" + Math.round(hi / ftp * 100) + "%";
+      secs.push({ line: line, dur: tot.dur, pct: pct });
+    } else memos.push(line);
+  }
+  return { secs: secs, memos: memos };
+}
+const CLASS_RANK = { "#7b1fa2": 5, "#c62828": 4, "#d96c00": 3, "#c9a227": 2, "#7ba05b": 1, "#999": 0 };
 async function renderWeek() {
   $("weekGrid").classList.remove("hidden");
   $("monthBox").classList.add("hidden");
+  $("monthDayPanel").classList.add("hidden");
   const plans = await dbPlansAll();
   const acts = await dbAll();
   const rmapW = await dbReviewMap();
+  const period = planPeriod(plans);
   const planMap = {}; plans.forEach(p => planMap[p.date] = p);
   const actMap = {};
-  acts.forEach(a => { if (!actMap[a.date]) actMap[a.date] = { n: 0, tss: 0, items: [] }; actMap[a.date].n++; actMap[a.date].tss += a.tss || 0; actMap[a.date].items.push(a); });
+  acts.forEach(a => { if (!actMap[a.date]) actMap[a.date] = { n: 0, tss: 0, dur: 0, items: [] }; actMap[a.date].n++; actMap[a.date].tss += a.tss || 0; actMap[a.date].dur += a.durSec || 0; actMap[a.date].items.push(a); });
   const end = new Date(weekStart); end.setDate(end.getDate() + 6);
-  $("weekLabel").textContent = fmtDate(Math.floor(weekStart.getTime() / 1000)) + " 〜 " + fmtDate(Math.floor(end.getTime() / 1000));
+  const firstDs = fmtDate(Math.floor(weekStart.getTime() / 1000));
+  const wn = weekNoFor(firstDs, period);
+  $("weekLabel").textContent = (wn ? "W" + wn + "：" : "") + firstDs + " 〜 " + fmtDate(Math.floor(end.getTime() / 1000));
   const names = ["月", "火", "水", "木", "金", "土", "日"];
-  let html = "", wkPlanTss = 0, wkActTss = 0;
+  const ftp = getFtp();
+  let html = "", wkPlanTss = 0, wkActTss = 0, wkPlanDur = 0, wkActDur = 0;
   for (let i = 0; i < 7; i++) {
     const d = new Date(weekStart); d.setDate(d.getDate() + i);
     const ds = fmtDate(Math.floor(d.getTime() / 1000));
@@ -2268,17 +2311,18 @@ async function renderWeek() {
     const isToday = ds === fmtDate(Math.floor(Date.now() / 1000));
     let inner = "<div class='row' style='justify-content:space-between'><b>" + (d.getMonth() + 1) + "/" + d.getDate() + "（" + names[i] + "）</b>" + (isToday ? "<span class='chip on' style='cursor:default'>今日</span>" : "") + "</div>";
     if (p) {
-      const tot = planTotals(p.steps || [], getFtp());
-      wkPlanTss += tot.tss || 0;
-      const lines = (p.text || "").split(/\r?\n/).map(s => s.trim()).filter(Boolean);
-      const excerpt = lines.slice(0, 3).join(" ／ ") + (lines.length > 3 ? " …（全" + lines.length + "行）" : "");
-      inner += "<div style='margin-top:6px'><b>" + escapeHtml(p.title || "計画") + "</b> <span class='meta'>" + fmtDur(tot.dur) + " / 推定NP " + (tot.np != null ? tot.np + "W" : "-") + " / 推定TSS " + (tot.tss != null ? tot.tss : "-") + "</span>"
-        + (excerpt ? "<div class='meta' style='margin-top:2px'>" + escapeHtml(excerpt) + "</div>" : "") + "</div>";
+      const tot = planTotals(p.steps || [], ftp);
+      wkPlanTss += tot.tss || 0; wkPlanDur += tot.dur || 0;
+      inner += "<div style='margin-top:6px'><b>" + escapeHtml(p.title || "計画") + "</b> <span class='meta'>" + fmtDur(tot.dur) + " / 推定NP " + (tot.np != null ? tot.np + "W" : "-") + " / 推定TSS " + (tot.tss != null ? Math.round(tot.tss) : "-") + "</span></div>"
+        + "<canvas class='planprof' data-planprof='" + ds + "' height='110' style='width:100%; margin-top:4px'></canvas>";
+      const sec = planSections(p, ftp);
+      if (sec.secs.length) inner += "<div style='margin-top:4px'>" + sec.secs.map(x => "<div class='meta' style='color:#444'>・" + escapeHtml(x.line) + " <span style='color:var(--mut)'>（" + fmtDur(x.dur) + " / " + x.pct + "）</span></div>").join("") + "</div>";
+      if (sec.memos.length) inner += "<div class='meta' style='margin-top:3px'>メモ：" + sec.memos.map(escapeHtml).join(" ／ ") + "</div>";
     } else {
       inner += "<div class='meta' style='margin-top:6px'>計画なし（クリックで配置）</div>";
     }
     if (a) {
-      wkActTss += a.tss;
+      wkActTss += a.tss; wkActDur += a.dur;
       inner += a.items.map(x => {
         const ifv = ifOf(x);
         return "<div style='margin-top:7px; border-left:5px solid " + actClass(x).color + "; padding-left:8px'><b>" + escapeHtml(actDisplayName(x, p ? p.title : null)) + "</b>"
@@ -2290,26 +2334,41 @@ async function renderWeek() {
     if (rmapW[ds]) inner += reviewHtml(rmapW[ds], true);
     html += "<div data-date='" + ds + "' style='border:1px solid " + (isToday ? "var(--green)" : "var(--line)") + "; border-radius:6px; padding:9px 10px; margin-bottom:8px; cursor:pointer; background:" + (isToday ? "#f2f7ea" : "#fff") + "'>" + inner + "</div>";
   }
-  html += "<div class='meta'>週合計：計画TSS " + Math.round(wkPlanTss) + " / 実績TSS " + Math.round(wkActTss) + "</div>";
   $("weekGrid").innerHTML = html;
+  $("weekTotals").textContent = "週合計：計画 " + fmtDur(wkPlanDur) + " / TSS " + Math.round(wkPlanTss) + " ・ 実績 " + fmtDur(wkActDur) + " / TSS " + Math.round(wkActTss);
   const actById = {}; acts.forEach(x => actById[x.id] = x);
   $("weekGrid").querySelectorAll("canvas.spark").forEach(cv => drawSpark(cv, actById[cv.dataset.spark]));
+  $("weekGrid").querySelectorAll("canvas.planprof").forEach(cv => { const p = planMap[cv.dataset.planprof]; if (p) drawProfile(p.steps || [], ftp, cv); });
   $("weekGrid").querySelectorAll("[data-strength-wrap]").forEach(w => w.onclick = e => e.stopPropagation());
   $("weekGrid").querySelectorAll("[data-strength]").forEach(chk => chk.onchange = () => setStrength(chk.dataset.strength, chk.checked));
   $("weekGrid").querySelectorAll("[data-date]").forEach(el => el.onclick = () => openPlanEditor(el.dataset.date));
 }
 /* --- 月表示 --- */
-let calMode = "week";
+let calMode = "month";
 let monthCursor = (() => { const d = new Date(); return new Date(d.getFullYear(), d.getMonth(), 1); })();
-function renderCalendar() { if (calMode === "month") renderMonth(); else renderWeek(); }
+async function renderCalendar() {
+  const plans = await dbPlansAll();
+  const hasPlans = plans.length > 0;
+  $("modeWeek").style.display = hasPlans ? "" : "none";
+  if (!hasPlans && calMode === "week") calMode = "month";
+  $("modeWeek").classList.toggle("on", calMode === "week");
+  $("modeMonth").classList.toggle("on", calMode === "month");
+  $("weekTotals").textContent = calMode === "week" ? $("weekTotals").textContent : "";
+  if (calMode === "month") renderMonth(); else renderWeek();
+}
 async function renderMonth() {
   $("weekGrid").classList.add("hidden");
+  $("weekTotals").textContent = "";
   $("monthBox").classList.remove("hidden");
   const plans = await dbPlansAll();
   const acts = await dbAll();
+  const rmapM = await dbReviewMap();
+  const period = planPeriod(plans);
   const planMap = {}; plans.forEach(p => planMap[p.date] = p);
+  const weekHasPlan = {};
+  plans.forEach(p => weekHasPlan[mondayOfStr(p.date)] = true);
   const actMap = {};
-  acts.forEach(a => { if (!actMap[a.date]) actMap[a.date] = { n: 0, tss: 0 }; actMap[a.date].n++; actMap[a.date].tss += a.tss || 0; });
+  acts.forEach(a => { if (!actMap[a.date]) actMap[a.date] = { n: 0, tss: 0, dur: 0, items: [] }; actMap[a.date].n++; actMap[a.date].tss += a.tss || 0; actMap[a.date].dur += a.durSec || 0; actMap[a.date].items.push(a); });
   const y = monthCursor.getFullYear(), mo = monthCursor.getMonth();
   $("weekLabel").textContent = y + "年" + (mo + 1) + "月";
   const first = new Date(y, mo, 1);
@@ -2317,31 +2376,57 @@ async function renderMonth() {
   const gridStart = new Date(y, mo, 1 - startDow);
   const todayStr = fmtDate(Math.floor(Date.now() / 1000));
   let html = "";
-  for (let i = 0; i < 42; i++) {
-    const d = new Date(gridStart); d.setDate(d.getDate() + i);
-    const ds = fmtDate(Math.floor(d.getTime() / 1000));
-    const p = planMap[ds], a = actMap[ds];
-    const out = d.getMonth() !== mo;
-    let inner = "<b>" + d.getDate() + "</b>";
-    if (p) {
-      const tot = planTotals(p.steps || [], getFtp());
-      inner += " <span style='color:var(--green)'>●</span><div class='nm'>" + escapeHtml(p.title || "計画") + "<br><span class='meta'>" + fmtDur(tot.dur) + " / TSS " + (tot.tss != null ? Math.round(tot.tss) : "-") + "</span></div>";
+  for (let w = 0; w < 6; w++) {
+    let row = "<div class='mrow'>", wkDur = 0, wkTss = 0, wkNo = null;
+    for (let i = 0; i < 7; i++) {
+      const d = new Date(gridStart); d.setDate(d.getDate() + w * 7 + i);
+      const ds = fmtDate(Math.floor(d.getTime() / 1000));
+      if (i === 0) wkNo = weekNoFor(ds, period);
+      const p = planMap[ds], a = actMap[ds];
+      const out = d.getMonth() !== mo;
+      const r = rmapM[ds];
+      const isRest = p && (p.title || "").indexOf("休養") >= 0;
+      let inner = "<div><b>" + d.getDate() + "</b>"
+        + (i === 0 && wkNo ? "<span class='wk-badge'>W" + wkNo + "</span>" : "")
+        + (r ? " <span style='color:" + verdictColor(r.verdict) + "'>●</span>" : "")
+        + (strengthDoneFor(ds, rmapM) ? " <span style='color:var(--green-d); font-size:10px'>筋✓</span>" : "")
+        + "</div>";
+      if (p) inner += "<div class='mp-plan'>" + escapeHtml(p.title || "計画") + "</div>";
+      if (a) {
+        wkDur += a.dur; wkTss += a.tss;
+        let best = null;
+        for (const x of a.items) { const c = actClass(x); if (!best || (CLASS_RANK[c.color] || 0) > (CLASS_RANK[best.color] || 0)) best = c; }
+        const nm = a.items.length === 1 ? escapeHtml(actDisplayName(a.items[0], p ? p.title : null)) : a.items.length + "件";
+        inner += "<div class='mp-act' style='border-left:4px solid " + (best ? best.color : "#999") + "'><span class='nm'>" + nm + "<br></span>" + fmtDur(a.dur) + " / TSS " + Math.round(a.tss) + "</div>";
+      }
+      row += "<div class='mcell" + (out ? " out" : "") + (ds === todayStr ? " today" : "") + "' data-date='" + ds + "'" + (isRest ? " style='opacity:.55'" : "") + ">" + inner + "</div>";
     }
-    if (a) inner += "<div style='color:var(--green)'>✓<span class='nm'> TSS " + Math.round(a.tss) + "</span></div>";
-    html += "<div class='mcell" + (out ? " out" : "") + (ds === todayStr ? " today" : "") + "' data-date='" + ds + "'>" + inner + "</div>";
+    row += "<div class='mtot'>" + (wkNo ? "<b>W" + wkNo + "</b><br>" : "") + "合計<br>" + fmtDur(wkDur) + "<br>TSS " + Math.round(wkTss) + "</div></div>";
+    html += row;
   }
   $("monthGrid").innerHTML = html;
+  $("monthLegend").textContent = FEED_LEGEND;
+  $("monthDayPanel").classList.add("hidden");
   $("monthGrid").querySelectorAll("[data-date]").forEach(el => el.onclick = () => {
-    const d = new Date(el.dataset.date + "T00:00:00");
-    const dow = (d.getDay() + 6) % 7; d.setDate(d.getDate() - dow);
-    weekStart = d;
-    calMode = "week";
-    $("modeWeek").classList.add("on"); $("modeMonth").classList.remove("on");
-    renderCalendar();
+    const ds = el.dataset.date;
+    if (weekHasPlan[mondayOfStr(ds)]) {
+      const d = new Date(ds + "T00:00:00");
+      const dow = (d.getDay() + 6) % 7; d.setDate(d.getDate() - dow);
+      weekStart = d; calMode = "week"; renderCalendar();
+      return;
+    }
+    const a = actMap[ds];
+    if (!a || !a.items.length) return;
+    if (a.items.length === 1) { showDetail(a.items[0].id); return; }
+    const items = a.items.slice().sort((x, y2) => y2.start - x.start);
+    $("monthDayPanel").innerHTML = "<b>" + ds + " のアクティビティ</b>" + items.map(x =>
+      "<div class='feed-act' data-mact='" + x.id + "' style='margin-top:6px; border-left:5px solid " + actClass(x).color + "; padding:6px 8px; border:1px solid var(--line); border-left:5px solid " + actClass(x).color + "; border-radius:6px; cursor:pointer'><b>" + escapeHtml(actDisplayName(x, planMap[ds] ? planMap[ds].title : null)) + "</b> <span class='meta'>" + fmtDur(x.durSec) + " / TSS " + (x.tss != null ? Math.round(x.tss) : "-") + "</span></div>").join("");
+    $("monthDayPanel").classList.remove("hidden");
+    $("monthDayPanel").querySelectorAll("[data-mact]").forEach(el2 => el2.onclick = () => showDetail(el2.dataset.mact));
   });
 }
-$("modeWeek").onclick = () => { calMode = "week"; $("modeWeek").classList.add("on"); $("modeMonth").classList.remove("on"); renderCalendar(); };
-$("modeMonth").onclick = () => { calMode = "month"; monthCursor = new Date(weekStart.getFullYear(), weekStart.getMonth(), 1); $("modeMonth").classList.add("on"); $("modeWeek").classList.remove("on"); renderCalendar(); };
+$("modeWeek").onclick = () => { const d = new Date(); const dow = (d.getDay() + 6) % 7; d.setDate(d.getDate() - dow); d.setHours(0, 0, 0, 0); weekStart = d; calMode = "week"; renderCalendar(); };
+$("modeMonth").onclick = () => { calMode = "month"; monthCursor = new Date(weekStart.getFullYear(), weekStart.getMonth(), 1); renderCalendar(); };
 $("prevWeek").onclick = () => { if (calMode === "month") { monthCursor.setMonth(monthCursor.getMonth() - 1); renderMonth(); } else { weekStart.setDate(weekStart.getDate() - 7); renderWeek(); } };
 $("nextWeek").onclick = () => { if (calMode === "month") { monthCursor.setMonth(monthCursor.getMonth() + 1); renderMonth(); } else { weekStart.setDate(weekStart.getDate() + 7); renderWeek(); } };
 $("thisWeek").onclick = () => { const d = new Date(); if (calMode === "month") { monthCursor = new Date(d.getFullYear(), d.getMonth(), 1); renderMonth(); } else { const dow = (d.getDay() + 6) % 7; d.setDate(d.getDate() - dow); d.setHours(0, 0, 0, 0); weekStart = d; renderWeek(); } };
