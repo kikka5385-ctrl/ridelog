@@ -137,7 +137,7 @@
 </head>
 <body>
 <header>
-  <h1>🚴 RideLog</h1><span class="ver">v4.5（配置パネルで内容編集）</span>
+  <h1>🚴 RideLog</h1><span class="ver">v4.6（保存ボタンの位置）</span>
 </header>
 <nav id="tabbar">
   <button data-nav="home" class="on">🏠 ホーム</button>
@@ -276,12 +276,12 @@
       <div class="meta" style="margin-bottom:6px">この日の内容を直接編集（配置済みの内容が入っています。配置が無い日は、選択中のワークアウトの内容が入ります）</div>
       <input type="text" id="ppName" placeholder="ワークアウト名" style="width:100%; padding:8px; border:1px solid var(--line); border-radius:6px; margin-bottom:8px">
       <textarea id="ppText" rows="10" style="width:100%; padding:8px; border:1px solid var(--line); border-radius:6px; font-family:monospace"></textarea>
-      <canvas id="ppChart" height="110" style="width:100%; margin-top:6px"></canvas>
-      <div class="meta" id="ppTotals" style="margin:4px 0 8px"></div>
-      <div class="row">
+      <div class="row" style="margin-top:8px">
         <button id="ppSaveEdit">この日の内容として保存</button>
         <button class="sub" id="ppLoadSel">選択中のワークアウトを読み込む</button>
       </div>
+      <canvas id="ppChart" height="110" style="width:100%; margin-top:10px"></canvas>
+      <div class="meta" id="ppTotals" style="margin:4px 0 8px"></div>
       <div class="meta" style="margin-top:6px">保存すると、この日の計画だけが変わります（ライブラリのワークアウト本体は変わりません）。TrainerDay 共有と計画変更の合図も送られます。</div>
     </div>
   </div>
