@@ -120,11 +120,24 @@
 .feed-cmt { margin-top:6px; color:var(--mut); font-size:.88em; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .verdict-badge { display:inline-block; padding:1px 8px; border-radius:9px; color:#fff; font-size:.78em; font-weight:700; vertical-align:middle; }
 .feed-cv { width:100%; height:74px; display:block; margin-top:8px; }
+.wocards { display:grid; grid-template-columns:1fr; gap:10px; margin-top:10px; }
+@media (min-width: 700px) { .wocards { grid-template-columns:1fr 1fr; } }
+@media (min-width: 1100px) { .wocards { grid-template-columns:1fr 1fr 1fr; } }
+.wocard { border:1px solid var(--line); border-radius:6px; padding:9px 10px; cursor:pointer; background:#fff; }
+.wocard:hover { border-color:var(--green); }
+.wocard .woname { font-weight:700; }
+.zcat { display:inline-block; font-size:11px; font-weight:700; color:#fff; border-radius:3px; padding:1px 6px; }
+.wotag { display:inline-block; font-size:11px; border:1px solid var(--line); border-radius:8px; padding:0 7px; margin:2px 3px 0 0; cursor:pointer; color:#444; background:#f6f6f6; }
+.wocard .woacts { margin-top:7px; display:flex; gap:6px; flex-wrap:wrap; }
+.wocard .woacts button { font-size:12px; padding:4px 9px; }
+.favbtn { background:none; border:none; font-size:17px; cursor:pointer; color:#bbb; padding:0 2px; }
+.favbtn.on { color:#e8a100; }
+.tdchip { display:inline-block; font-size:11px; border-radius:3px; padding:1px 6px; margin-left:6px; color:#fff; }
 </style>
 </head>
 <body>
 <header>
-  <h1>🚴 RideLog</h1><span class="ver">v3.26（今日カードにプロファイル）</span>
+  <h1>🚴 RideLog</h1><span class="ver">v4.0（ワークアウト刷新＋TrainerDay共有）</span>
 </header>
 <nav id="tabbar">
   <button data-nav="home" class="on">🏠 ホーム</button>
@@ -186,7 +199,28 @@
       <button class="sub" id="woImportBtn">ZWOファイルを取り込む（複数可）</button>
       <input type="file" id="woFile" accept=".zwo" multiple class="hidden">
     </div>
-    <div id="woList" style="margin-top:10px"><span class="meta">まだワークアウトがありません。</span></div>
+    <div class="row" style="margin-top:10px">
+      <input type="text" id="woQuery" placeholder="名前・メモ・タグで検索" style="width:180px">
+      <select id="woListSel" style="padding:7px; border:1px solid var(--line); border-radius:6px"></select>
+      <select id="woSort" style="padding:7px; border:1px solid var(--line); border-radius:6px">
+        <option value="created">作成順</option>
+        <option value="name">名前順</option>
+        <option value="dur">時間順</option>
+        <option value="tss">TSS順</option>
+      </select>
+      <button class="sub" id="woListsBtn">リスト管理</button>
+    </div>
+    <div class="meta hidden" id="woTagFilterInfo" style="margin-top:6px"></div>
+    <div id="woList"><span class="meta">まだワークアウトがありません。</span></div>
+    <div class="card hidden" id="woListMgr" style="margin-top:10px; box-shadow:none">
+      <div class="row" style="justify-content:space-between"><b>リスト管理</b><button class="sub" id="woListsClose">閉じる</button></div>
+      <div id="woListRows" style="margin-top:8px"></div>
+      <div class="row" style="margin-top:8px">
+        <input type="text" id="woNewListName" placeholder="新しいリスト名" style="width:180px">
+        <button class="sub" id="woAddList">リストを追加</button>
+      </div>
+      <div class="meta" style="margin-top:6px">リストを削除してもワークアウトは消えません（所属だけが外れます）。</div>
+    </div>
     <div class="meta" style="margin-top:6px">ワークアウトはここで作り、カレンダーの日付から配置します。配置はその時点のコピーなので、後からワークアウトを直しても配置済みの計画は変わりません。</div>
   </div>
 
@@ -198,11 +232,20 @@
     <div class="row" style="margin-top:10px">
       <label>名前 <input type="text" id="woName" placeholder="例：SST 3x12" style="width:220px"></label>
     </div>
+    <div class="row" style="margin-top:6px">
+      <label>メモ <input type="text" id="woMemo" placeholder="例：スイートスポット90%×8分を3本" style="width:300px"></label>
+      <label><input type="checkbox" id="woFav"> お気に入り★</label>
+    </div>
+    <div class="row" style="margin-top:6px">
+      <label>タグ <input type="text" id="woTags" placeholder="カンマ区切り（例：SST, 室内）" style="width:260px"></label>
+    </div>
+    <div class="row" id="woListsPick" style="margin-top:6px"></div>
     <textarea id="woText" rows="9" style="width:100%; margin-top:8px; padding:9px; border:1px solid var(--line); border-radius:6px; font-family:ui-monospace, monospace; font-size:14px"></textarea>
     <div class="meta">書き方：1行に1ステップ「時間 パワー」。時間は 10m / 10min / 30s / 30sec / 1h30m、パワーは 65%（FTP比）/ 200W / Z2。
 繰り返しは「4x 3m 110% / 3m 55%」（110% 3分＋55% 3分を4回）。だんだん上げ下げする場合は「10m 50-70%」のように範囲で書けます（W指定・Z1-Z2も可）。# で始まる行はメモです。</div>
     <canvas id="woChart" height="110" style="margin-top:8px"></canvas>
     <div class="meta" id="woTotals"></div>
+    <div id="woZones" style="margin-top:6px"></div>
     <div class="row" style="margin-top:10px">
       <button id="woSave">保存</button>
       <button class="danger" id="woDelete">このワークアウトを削除</button>
@@ -369,6 +412,11 @@
       <button class="sub" id="fetchPlansBtn">計画更新を取得</button>
     </div>
     <div class="meta" id="syncStatus" style="margin-top:6px"></div>
+    <div class="meta" id="tdStatus" style="margin-top:6px"></div>
+    <div class="row" style="margin-top:6px">
+      <button class="sub" id="tdResendBtn">TrainerDay未共有を再送</button>
+    </div>
+    <div class="meta" style="margin-top:4px">カレンダーに配置したワークアウトは、窓口経由で TrainerDay にも共有されます（窓口側に TrainerDay の API キー設定が必要です）。</div>
   </div>
   <div class="card">
     <h2>データの全消去</h2>
@@ -1729,7 +1777,7 @@ if (getIntervalsKey()) {
 async function buildPayload() {
   return {
     app: "ridelog", version: 2, exportedAt: new Date().toISOString(),
-    activities: await dbAll(), plans: await dbPlansAll(), workouts: await dbWorkoutsAll(), reviews: await dbReviewsAll(), strengthChecks: strengthLocal(),
+    activities: await dbAll(), plans: await dbPlansAll(), workouts: await dbWorkoutsAll(), reviews: await dbReviewsAll(), strengthChecks: strengthLocal(), woLists: getWoLists(),
     ftp: localStorage.getItem("ridelog.ftp"),
     ftpHistory: getHist("ridelog.ftpHistory"), weightHistory: getHist("ridelog.weightHistory")
   };
@@ -1769,6 +1817,7 @@ async function applyPayload(data) {
       for (const r of data.reviews) { if (r && r.date && !have[r.date]) { await dbReviewPut(r); addedR++; } }
       if (addedR) extra += "・レビュー " + addedR + "件";
     }
+    if (Array.isArray(data.woLists)) setWoLists(data.woLists);
     if (data.strengthChecks && typeof data.strengthChecks === "object") {
       const local = strengthLocal();
       for (const d of Object.keys(data.strengthChecks)) {
@@ -1894,12 +1943,18 @@ $("pushSyncBtn").onclick = () => pushSync(true);
 $("pullSyncBtn").onclick = () => pullSync(true);
 $("fetchReviewsBtn").onclick = () => fetchReviews(true);
 $("fetchPlansBtn").onclick = () => fetchPlans(true);
+$("tdResendBtn").onclick = async () => {
+  const st = getTdStatus(); const q = getTdQueue();
+  Object.keys(st).forEach(d => { if (st[d].status === "error" || st[d].status === "queued") q[d] = { action: "upsert", at: new Date().toISOString() }; });
+  setTdQueue(q); await flushTdQueue(); toast("TrainerDay共有を再試行しました");
+};
 { // 起動時：レビューも自動取得（10分以上あいていれば）
   const c = getSyncCfg();
   const lastRf = localStorage.getItem("ridelog.reviewsLastFetch");
   if (c && (!lastRf || Date.now() - new Date(lastRf).getTime() > 600000)) setTimeout(() => fetchReviews(false), 3500);
   const lastPf = localStorage.getItem("ridelog.plansLastFetch");
   if (c && (!lastPf || Date.now() - new Date(lastPf).getTime() > 600000)) setTimeout(() => fetchPlans(false), 4500);
+  if (c) { setTimeout(() => flushTdQueue(), 5500); setTimeout(() => pullTdStatus(), 6500); }
 }
 if (getSyncCfg()) {
   $("syncUrl").value = localStorage.getItem("ridelog.syncUrl") || "";
@@ -2418,7 +2473,7 @@ async function renderWeek() {
     if (p) {
       const tot = planTotals(p.steps || [], ftp);
       wkPlanTss += tot.tss || 0; wkPlanDur += tot.dur || 0; dayPlanMin = (tot.dur || 0) / 60;
-      inner += "<div style='margin-top:6px'><b>" + escapeHtml(p.title || "計画") + "</b> <span class='meta'>" + fmtDur(tot.dur) + " / 推定NP " + (tot.np != null ? tot.np + "W" : "-") + " / 推定TSS " + (tot.tss != null ? Math.round(tot.tss) : "-") + "</span></div>"
+      inner += "<div style='margin-top:6px'><b>" + escapeHtml(p.title || "計画") + "</b> <span class='meta'>" + fmtDur(tot.dur) + " / 推定NP " + (tot.np != null ? tot.np + "W" : "-") + " / 推定TSS " + (tot.tss != null ? Math.round(tot.tss) : "-") + "</span>" + tdChipHtml(ds) + "</div>"
         + "<canvas class='planprof' data-planprof='" + ds + "' height='110' style='width:100%; margin-top:4px'></canvas>";
       const sec = planSections(p, ftp);
       if (sec.secs.length) inner += "<div style='margin-top:4px'>" + sec.secs.map(x => "<div class='meta' style='color:#444'>・" + escapeHtml(x.line) + " <span style='color:var(--mut)'>（" + fmtDur(x.dur) + " / " + x.pct + "）</span></div>").join("") + "</div>";
@@ -2650,16 +2705,95 @@ function parseZwo(xmlText, ftp) {
   return { name: nameEl ? nameEl.textContent.trim() : "", steps: steps, ignored: ignored };
 }
 let editWorkoutId = null;
+/* --- ワークアウトのリスト／タグ／お気に入り（v4.0） --- */
+function getWoLists() { try { return JSON.parse(localStorage.getItem("ridelog.woLists") || "[]"); } catch (e) { return []; } }
+function setWoLists(v) { localStorage.setItem("ridelog.woLists", JSON.stringify(v)); }
+let woQuery = "", woSortBy = "created", woListSel = "all", woTagSel = null;
+const ZONE_CAT = [["リカバリー", "#8a8a8a"], ["エンデュランス", "#7ba05b"], ["テンポ", "#c9a227"], ["閾値", "#d96c00"], ["VO2max", "#c62828"], ["最大", "#7b1fa2"], ["最大", "#4a148c"]];
+function zoneSecsOf(steps, ftp) {
+  const zs = [0, 0, 0, 0, 0, 0, 0];
+  for (const st of steps || []) {
+    const w = st.watts != null ? st.watts : ((st.from + st.to) / 2);
+    const r = ftp ? w / ftp : 0;
+    let z = 0; while (z < 6 && r >= ZONE_BOUNDS[z]) z++;
+    zs[z] += st.sec || 0;
+  }
+  return zs;
+}
+function zoneCatOf(steps, ftp) {
+  // ドミナントゾーン：単純な最長時間ではなく、ゾーンが高いほど重みを付けて判定する（TrainerDay の考え方）
+  const zs = zoneSecsOf(steps, ftp);
+  let best = 0, bestScore = -1;
+  for (let i = 0; i < 7; i++) { const sc = zs[i] * (i + 1); if (sc > bestScore) { bestScore = sc; best = i; } }
+  return { label: ZONE_CAT[best][0], color: ZONE_CAT[best][1], zoneSecs: zs };
+}
+function refreshWoListSel() {
+  const sel = $("woListSel"); if (!sel) return;
+  const lists = getWoLists();
+  sel.innerHTML = "<option value='all'>すべてのリスト</option><option value='fav'>★ お気に入り</option><option value='none'>未分類</option>" + lists.map(l => "<option value='" + l.id + "'>" + escapeHtml(l.name) + "</option>").join("");
+  sel.value = woListSel;
+}
+function downloadZwo(name, steps) {
+  const blob = new Blob([buildZwo(name || "workout", steps, getFtp())], { type: "application/xml" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = (name || "workout").replace(/[\\/:*?"<>|]/g, "_") + ".zwo";
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+}
 async function renderWorkouts() {
-  const list = await dbWorkoutsAll();
-  if (!list.length) { $("woList").innerHTML = "<span class='meta'>まだワークアウトがありません。「新規作成」か「ZWOファイルを取り込む」から作れます。</span>"; return; }
-  $("woList").innerHTML = list.map(w => {
-    const tot = planTotals(w.steps || [], getFtp());
-    return "<div class='row' data-woid='" + w.id + "' style='justify-content:space-between; border-bottom:1px solid var(--line); padding:7px 2px; cursor:pointer'>"
-      + "<span><b>" + escapeHtml(w.name || "（無題）") + "</b> <span class='meta'>" + fmtDur(tot.dur) + " / 推定TSS " + (tot.tss != null ? tot.tss : "-") + "</span></span>"
-      + "<span class='meta'>クリックで編集</span></div>";
-  }).join("");
-  $("woList").querySelectorAll("[data-woid]").forEach(el => el.onclick = () => openWorkoutEditor(el.dataset.woid));
+  refreshWoListSel();
+  const all = await dbWorkoutsAll();
+  const ftp = getFtp();
+  const lists = getWoLists();
+  const listName = id => { const l = lists.find(x => x.id === id); return l ? l.name : ""; };
+  let items = all.slice();
+  if (woListSel === "fav") items = items.filter(w => w.fav);
+  else if (woListSel === "none") items = items.filter(w => !(w.lists || []).length);
+  else if (woListSel !== "all") items = items.filter(w => (w.lists || []).includes(woListSel));
+  if (woTagSel) items = items.filter(w => (w.tags || []).includes(woTagSel));
+  if (woQuery) { const q = woQuery.toLowerCase(); items = items.filter(w => (w.name || "").toLowerCase().includes(q) || (w.memo || "").toLowerCase().includes(q) || (w.tags || []).some(t => t.toLowerCase().includes(q))); }
+  const totOf = w => planTotals(w.steps || [], ftp);
+  if (woSortBy === "name") items.sort((a, b) => (a.name || "").localeCompare(b.name || "", "ja"));
+  else if (woSortBy === "dur") items.sort((a, b) => totOf(b).dur - totOf(a).dur);
+  else if (woSortBy === "tss") items.sort((a, b) => (totOf(b).tss || 0) - (totOf(a).tss || 0));
+  const tfi = $("woTagFilterInfo");
+  tfi.classList.toggle("hidden", !woTagSel);
+  if (woTagSel) tfi.innerHTML = "タグ「" + escapeHtml(woTagSel) + "」で絞り込み中 <a href='#' id='woTagClear'>解除</a>";
+  const box = $("woList");
+  if (!all.length) { box.innerHTML = "<span class='meta'>まだワークアウトがありません。「新規作成」か「ZWOファイルを取り込む」から作れます。</span>"; return; }
+  if (!items.length) { box.innerHTML = "<span class='meta'>条件に合うワークアウトがありません。</span>"; return; }
+  box.innerHTML = "<div class='wocards'>" + items.map(w => {
+    const t = totOf(w); const cat = zoneCatOf(w.steps || [], ftp);
+    const ifv = t.np != null && ftp ? (t.np / ftp).toFixed(2) : "-";
+    return "<div class='wocard' data-woid='" + w.id + "'>"
+      + "<div class='row' style='justify-content:space-between'><span class='woname'>" + escapeHtml(w.name || "（無題）") + "</span><button class='favbtn" + (w.fav ? " on" : "") + "' data-wo-fav='" + w.id + "' title='お気に入り'>★</button></div>"
+      + "<canvas data-wothumb='" + w.id + "' height='64' style='width:100%; margin-top:5px'></canvas>"
+      + "<div style='margin-top:5px'><span class='zcat' style='background:" + cat.color + "'>" + cat.label + "</span> <span class='meta'>" + fmtDur(t.dur) + " / 推定TSS " + (t.tss != null ? Math.round(t.tss) : "-") + " / IF " + ifv + "</span></div>"
+      + (w.memo ? "<div class='meta' style='margin-top:3px; color:#444'>" + escapeHtml(w.memo) + "</div>" : "")
+      + ((w.lists || []).length ? "<div class='meta' style='margin-top:3px'>リスト：" + (w.lists || []).map(id => escapeHtml(listName(id))).filter(Boolean).join("、") + "</div>" : "")
+      + ((w.tags || []).length ? "<div style='margin-top:2px'>" + (w.tags || []).map(tg => "<span class='wotag' data-wo-tag='" + escapeHtml(tg) + "'>#" + escapeHtml(tg) + "</span>").join("") + "</div>" : "")
+      + "<div class='woacts'><button class='sub' data-wo-zwo='" + w.id + "'>ZWO</button><button class='sub' data-wo-dup='" + w.id + "'>複製</button><button class='sub' data-wo-del='" + w.id + "'>削除</button></div>"
+      + "</div>";
+  }).join("") + "</div>";
+  box.querySelectorAll("canvas[data-wothumb]").forEach(cv => { const w = all.find(x => x.id === cv.dataset.wothumb); if (w) drawProfile(w.steps || [], ftp, cv); });
+  box.querySelectorAll("[data-woid]").forEach(el => el.onclick = () => openWorkoutEditor(el.dataset.woid));
+  box.querySelectorAll("[data-wo-fav]").forEach(b => b.onclick = async e => { e.stopPropagation(); const w = all.find(x => x.id === b.dataset.woFav); if (w) { w.fav = !w.fav; await dbWorkoutPut(w); renderWorkouts(); } });
+  box.querySelectorAll("[data-wo-tag]").forEach(b => b.onclick = e => { e.stopPropagation(); woTagSel = b.dataset.woTag; renderWorkouts(); });
+  box.querySelectorAll("[data-wo-zwo]").forEach(b => b.onclick = e => { e.stopPropagation(); const w = all.find(x => x.id === b.dataset.woZwo); if (w) downloadZwo(w.name, w.steps || []); });
+  box.querySelectorAll("[data-wo-dup]").forEach(b => b.onclick = async e => { e.stopPropagation(); const w = all.find(x => x.id === b.dataset.woDup); if (w) { const id = "w" + Date.now().toString(36) + Math.floor(Math.random() * 1e6).toString(36); await dbWorkoutPut({ id: id, name: (w.name || "（無題）") + "（コピー）", text: w.text, steps: w.steps, memo: w.memo || "", tags: (w.tags || []).slice(), lists: (w.lists || []).slice(), fav: !!w.fav }); toast("複製しました"); renderWorkouts(); } });
+  box.querySelectorAll("[data-wo-del]").forEach(b => b.onclick = async e => { e.stopPropagation(); const w = all.find(x => x.id === b.dataset.woDel); if (w && confirm("「" + (w.name || "（無題）") + "」を削除しますか？（配置済みの計画はコピーなので残ります）")) { await dbWorkoutDel(w.id); toast("削除しました"); renderWorkouts(); } });
+  const tc = $("woTagClear"); if (tc) tc.onclick = e => { e.preventDefault(); woTagSel = null; renderWorkouts(); };
+}
+function renderWoListsPick(selected) {
+  const lists = getWoLists();
+  $("woListsPick").innerHTML = lists.length ? "<span class='meta'>リスト：</span>" + lists.map(l => "<label style='margin-right:10px'><input type='checkbox' data-wopick='" + l.id + "'" + (selected.includes(l.id) ? " checked" : "") + "> " + escapeHtml(l.name) + "</label>").join("") : "<span class='meta'>リストは未作成です（「リスト管理」から作れます）</span>";
+}
+function renderWoListMgr() {
+  const lists = getWoLists();
+  $("woListRows").innerHTML = lists.length ? lists.map(l => "<div class='row' style='margin-bottom:5px'><input type='text' data-wol-name='" + l.id + "' value='" + escapeHtml(l.name) + "' style='width:200px'><button class='sub' data-wol-del='" + l.id + "'>削除</button></div>").join("") : "<span class='meta'>リストはまだありません。</span>";
+  $("woListRows").querySelectorAll("[data-wol-name]").forEach(inp => inp.onchange = () => { const ls = getWoLists(); const t = ls.find(x => x.id === inp.dataset.wolName); if (t && inp.value.trim()) { t.name = inp.value.trim(); setWoLists(ls); markSyncDirty(); renderWorkouts(); } });
+  $("woListRows").querySelectorAll("[data-wol-del]").forEach(b => b.onclick = async () => { if (!confirm("このリストを削除しますか？（ワークアウトは消えません）")) return; const lid = b.dataset.wolDel; setWoLists(getWoLists().filter(x => x.id !== lid)); const all = await dbWorkoutsAll(); for (const w of all) { if ((w.lists || []).includes(lid)) { w.lists = w.lists.filter(id => id !== lid); await dbWorkoutPut(w); } } markSyncDirty(); renderWoListMgr(); renderWorkouts(); });
 }
 async function openWorkoutEditor(id) {
   const list = await dbWorkoutsAll();
@@ -2667,7 +2801,11 @@ async function openWorkoutEditor(id) {
   editWorkoutId = w ? w.id : null;
   $("woEdTitle").textContent = w ? "ワークアウトの編集" : "ワークアウトの新規作成";
   $("woName").value = w ? (w.name || "") : "";
+  $("woMemo").value = w ? (w.memo || "") : "";
+  $("woFav").checked = w ? !!w.fav : false;
+  $("woTags").value = w ? (w.tags || []).join(", ") : "";
   $("woText").value = w ? (w.text || "") : "";
+  renderWoListsPick(w ? (w.lists || []) : []);
   $("woDelete").style.display = w ? "" : "none";
   $("workoutEditor").classList.remove("hidden");
   updateWoPreview();
@@ -2679,6 +2817,9 @@ function updateWoPreview() {
   const tot = planTotals(steps, ftp);
   drawProfile(steps, ftp, $("woChart"));
   $("woTotals").textContent = "合計時間 " + fmtDur(tot.dur) + " / 推定NP " + (tot.np != null ? tot.np + "W" : "-") + " / 推定TSS " + (tot.tss != null ? tot.tss : "-") + "（FTP " + ftp + "W）" + (errors.length ? " / 読めない行: " + errors.join(", ") + "行目" : "");
+  const zs = zoneSecsOf(steps, ftp);
+  const totSec = zs.reduce((sm, v) => sm + v, 0);
+  $("woZones").innerHTML = totSec ? "<div class='meta'>ゾーン別時間</div>" + zs.map((sec, i) => sec ? "<div class='row' style='gap:6px; margin-top:2px'><span style='width:86px' class='meta'>Z" + (i + 1) + " " + ZONE_CAT[i][0] + "</span><span style='display:inline-block; height:9px; background:" + FEED_ZONE_COLORS[i] + "; width:" + Math.max(2, Math.round(sec / totSec * 180)) + "px'></span><span class='meta'>" + fmtDur(sec) + "（" + Math.round(sec / totSec * 100) + "%）</span></div>" : "").join("") : "";
   return { steps: steps, errors: errors };
 }
 $("woText").oninput = updateWoPreview;
@@ -2691,7 +2832,9 @@ $("woSave").onclick = async () => {
   if (!steps.length) { toast("ステップがありません"); return; }
   const name = $("woName").value.trim() || "（無題）";
   const id = editWorkoutId || ("w" + Date.now().toString(36) + Math.floor(Math.random() * 1e4).toString(36));
-  await dbWorkoutPut({ id: id, name: name, text: $("woText").value, steps: steps });
+  const woTagsArr = $("woTags").value.split(/[,、]/).map(v => v.trim()).filter(Boolean);
+  const woListsArr = Array.from($("woListsPick").querySelectorAll("[data-wopick]:checked")).map(c => c.dataset.wopick);
+  await dbWorkoutPut({ id: id, name: name, text: $("woText").value, steps: steps, memo: $("woMemo").value.trim(), tags: woTagsArr, lists: woListsArr, fav: $("woFav").checked });
   editWorkoutId = id;
   toast("ワークアウト「" + name + "」を保存しました");
   $("workoutEditor").classList.add("hidden");
@@ -2708,12 +2851,18 @@ $("woDelete").onclick = async () => {
 $("woZwo").onclick = () => {
   const { steps, errors } = updateWoPreview();
   if (errors.length || !steps.length) { toast("ZWOにできるステップがありません"); return; }
-  const blob = new Blob([buildZwo($("woName").value.trim(), steps, getFtp())], { type: "application/xml" });
-  const a = document.createElement("a");
-  a.href = URL.createObjectURL(blob);
-  a.download = ($("woName").value.trim() || "workout").replace(/[\\/:*?"<>|]/g, "_") + ".zwo";
-  a.click();
-  setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+  downloadZwo($("woName").value.trim(), steps);
+};
+$("woQuery").oninput = () => { woQuery = $("woQuery").value.trim(); renderWorkouts(); };
+$("woSort").onchange = () => { woSortBy = $("woSort").value; renderWorkouts(); };
+$("woListSel").onchange = () => { woListSel = $("woListSel").value; renderWorkouts(); };
+$("woListsBtn").onclick = () => { renderWoListMgr(); $("woListMgr").classList.remove("hidden"); };
+$("woListsClose").onclick = () => $("woListMgr").classList.add("hidden");
+$("woAddList").onclick = () => {
+  const name = $("woNewListName").value.trim(); if (!name) return;
+  const lists = getWoLists(); lists.push({ id: "l" + Date.now().toString(36), name: name });
+  setWoLists(lists); markSyncDirty(); $("woNewListName").value = "";
+  renderWoListMgr(); renderWorkouts();
 };
 $("woImportBtn").onclick = () => $("woFile").click();
 $("homeImportBtn").onclick = () => $("fitFile").click();
@@ -2787,6 +2936,7 @@ $("ppPlace").onclick = async () => {
   const w = list.find(x => x.id === $("ppSelect").value);
   if (!w) { toast("配置できるワークアウトがありません"); return; }
   await dbPlanPut({ date: editDate, title: w.name, text: w.text, steps: w.steps, workoutId: w.id });
+  if ((w.steps || []).length) queueTdShare(editDate, "upsert");
   toast(editDate + " に「" + (w.name || "（無題）") + "」を配置しました");
   $("placePanel").classList.add("hidden");
   renderWeek();
@@ -2795,6 +2945,7 @@ $("ppRemove").onclick = async () => {
   if (!editDate) return;
   if (!confirm(editDate + " の配置を外しますか？")) return;
   await dbPlanDel(editDate);
+  queueTdShare(editDate, "delete");
   $("placePanel").classList.add("hidden");
   toast("配置を外しました"); renderWeek();
 };
@@ -2816,6 +2967,82 @@ $("ppRemove").onclick = async () => {
 renderWeek();
 const _renderWeekHook = window.renderAnalysis;
 window.renderAnalysis = async function () { if (_renderWeekHook) await _renderWeekHook(); renderWeek(); renderWorkouts(); if (window.renderDashboard) window.renderDashboard(); };
+
+/* ================= TrainerDay 共有（窓口経由、v4.0） ================= */
+function getTdQueue() { try { return JSON.parse(localStorage.getItem("ridelog.tdQueue") || "{}"); } catch (e) { return {}; } }
+function setTdQueue(v) { localStorage.setItem("ridelog.tdQueue", JSON.stringify(v)); }
+function getTdStatus() { try { return JSON.parse(localStorage.getItem("ridelog.tdStatus") || "{}"); } catch (e) { return {}; } }
+function setTdStatus(v) { localStorage.setItem("ridelog.tdStatus", JSON.stringify(v)); }
+function planSegmentsPct(plan) {
+  const ftp = getFtp(); if (!ftp) return [];
+  return (plan.steps || []).map(st => {
+    const lo = st.watts != null ? st.watts : st.from, hi = st.watts != null ? st.watts : st.to;
+    return [Math.round((st.sec || 0) * 10) / 10, Math.round(lo / ftp * 100), Math.round(hi / ftp * 100)];
+  }).filter(x => x[0] > 0);
+}
+async function queueTdShare(date, action) {
+  const q = getTdQueue(); q[date] = { action: action, at: new Date().toISOString() }; setTdQueue(q);
+  const st = getTdStatus(); st[date] = { status: "queued", msg: "共有待ち", at: q[date].at }; setTdStatus(st);
+  flushTdQueue();
+}
+let tdFlushing = false;
+async function flushTdQueue() {
+  if (tdFlushing) return;
+  const cfg = getSyncCfg(); if (!cfg) { updateTdStatusLine(); return; }
+  const q = getTdQueue(); const dates = Object.keys(q); if (!dates.length) { updateTdStatusLine(); return; }
+  tdFlushing = true;
+  try {
+    const plans = await dbPlansAll(); const pmap = {}; plans.forEach(p => pmap[p.date] = p);
+    const items = []; const handled = [];
+    for (const d of dates) {
+      if (q[d].action === "delete") { items.push({ date: d, action: "delete" }); handled.push(d); }
+      else { const p = pmap[d]; if (!p || !(p.steps || []).length) { handled.push(d); continue; } items.push({ date: d, action: "upsert", title: p.title || "", segments: planSegmentsPct(p), zwo: buildZwo(p.title || "workout", p.steps || [], getFtp()) }); handled.push(d); }
+    }
+    if (items.length) {
+      const res = await fetch(cfg.url + "?token=" + encodeURIComponent(cfg.token), { method: "POST", body: JSON.stringify({ app: "ridelog-td", items: items }) });
+      const data = await res.json();
+      if (data && data.ok && data.results) {
+        const st = getTdStatus(); const nq = getTdQueue();
+        for (const d of handled) {
+          const r = data.results[d];
+          if (r) { if (r.status === "deleted") delete st[d]; else st[d] = { status: r.status, msg: r.msg || "", at: new Date().toISOString() }; delete nq[d]; }
+        }
+        setTdStatus(st); setTdQueue(nq);
+      }
+    } else {
+      const nq = getTdQueue(); for (const d of handled) delete nq[d]; setTdQueue(nq);
+    }
+  } catch (e) { /* 失敗分はキューに残り、次回起動時や再送で再試行する */ }
+  tdFlushing = false;
+  updateTdStatusLine();
+}
+async function pullTdStatus() {
+  const cfg = getSyncCfg(); if (!cfg) return;
+  try {
+    const res = await fetch(cfg.url + "?token=" + encodeURIComponent(cfg.token) + "&kind=td-status");
+    const data = await res.json();
+    if (data && data.ok && data.events) {
+      const st = getTdStatus();
+      for (const d of Object.keys(data.events)) { const ev = data.events[d]; if (ev && ev.status) st[d] = { status: ev.status, msg: ev.msg || "", at: ev.at || "" }; }
+      setTdStatus(st); updateTdStatusLine();
+    }
+  } catch (e) { /* 取得できなくても本体は動く */ }
+}
+function tdChipHtml(ds) {
+  const st = getTdStatus()[ds]; if (!st) return "";
+  if (st.status === "shared") return "<span class='tdchip' style='background:#3c6e1f'>TD共有済み</span>";
+  if (st.status === "pending") return "<span class='tdchip' style='background:#d96c00'>TD要確認</span>";
+  if (st.status === "queued") return "<span class='tdchip' style='background:#607d8b'>TD共有待ち</span>";
+  if (st.status === "error") return "<span class='tdchip' style='background:#c62828'>TD未共有</span>";
+  return "";
+}
+function updateTdStatusLine() {
+  const el = $("tdStatus"); if (!el) return;
+  const st = getTdStatus(); const q = getTdQueue();
+  const counts = {};
+  Object.values(st).forEach(v => counts[v.status] = (counts[v.status] || 0) + 1);
+  el.textContent = "TrainerDay共有：共有済み " + (counts.shared || 0) + "件／要確認 " + (counts.pending || 0) + "件／未共有 " + (counts.error || 0) + "件／待ち " + Object.keys(q).length + "件";
+}
 
 /* ================= ページ遷移（ブラウザ／端末の戻る操作対応） ================= */
 let lastPage = "home";
