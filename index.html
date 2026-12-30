@@ -137,7 +137,7 @@
 </head>
 <body>
 <header>
-  <h1>🚴 RideLog</h1><span class="ver">v4.1（月表示から配置・TD共有の理由表示）</span>
+  <h1>🚴 RideLog</h1><span class="ver">v4.3（並び順の昇順／降順）</span>
 </header>
 <nav id="tabbar">
   <button data-nav="home" class="on">🏠 ホーム</button>
@@ -204,9 +204,14 @@
       <select id="woListSel" style="padding:7px; border:1px solid var(--line); border-radius:6px"></select>
       <select id="woSort" style="padding:7px; border:1px solid var(--line); border-radius:6px">
         <option value="created">作成順</option>
+        <option value="category">カテゴリ順</option>
         <option value="name">名前順</option>
         <option value="dur">時間順</option>
         <option value="tss">TSS順</option>
+      </select>
+      <select id="woSortDir" style="padding:7px; border:1px solid var(--line); border-radius:6px">
+        <option value="asc">昇順</option>
+        <option value="desc">降順</option>
       </select>
       <button class="sub" id="woListsBtn">リスト管理</button>
     </div>
@@ -2731,7 +2736,7 @@ let editWorkoutId = null;
 /* --- ワークアウトのリスト／タグ／お気に入り（v4.0） --- */
 function getWoLists() { try { return JSON.parse(localStorage.getItem("ridelog.woLists") || "[]"); } catch (e) { return []; } }
 function setWoLists(v) { localStorage.setItem("ridelog.woLists", JSON.stringify(v)); }
-let woQuery = "", woSortBy = "created", woListSel = "all", woTagSel = null;
+let woQuery = "", woSortBy = localStorage.getItem("ridelog.woSortBy") || "created", woSortDir = localStorage.getItem("ridelog.woSortDir") || "asc", woListSel = "all", woTagSel = null;
 const ZONE_CAT = [["リカバリー", "#8a8a8a"], ["エンデュランス", "#7ba05b"], ["テンポ", "#c9a227"], ["閾値", "#d96c00"], ["VO2max", "#c62828"], ["最大", "#7b1fa2"], ["最大", "#4a148c"]];
 function zoneSecsOf(steps, ftp) {
   const zs = [0, 0, 0, 0, 0, 0, 0];
@@ -2777,10 +2782,15 @@ async function renderWorkouts() {
   if (woTagSel) items = items.filter(w => (w.tags || []).includes(woTagSel));
   if (woQuery) { const q = woQuery.toLowerCase(); items = items.filter(w => (w.name || "").toLowerCase().includes(q) || (w.memo || "").toLowerCase().includes(q) || (w.tags || []).some(t => t.toLowerCase().includes(q))); }
   const totOf = w => planTotals(w.steps || [], ftp);
-  if (woSortBy === "created") items.sort((a, b) => (a.id || "") < (b.id || "") ? -1 : 1);
-  else if (woSortBy === "name") items.sort((a, b) => (a.name || "").localeCompare(b.name || "", "ja"));
-  else if (woSortBy === "dur") items.sort((a, b) => totOf(b).dur - totOf(a).dur);
-  else if (woSortBy === "tss") items.sort((a, b) => (totOf(b).tss || 0) - (totOf(a).tss || 0));
+  const dirMul = woSortDir === "desc" ? -1 : 1;
+  const baseCmp = (a, b) => {
+    if (woSortBy === "category") return (zoneCatOf(a.steps || [], ftp).i - zoneCatOf(b.steps || [], ftp).i) || (a.name || "").localeCompare(b.name || "", "ja");
+    if (woSortBy === "name") return (a.name || "").localeCompare(b.name || "", "ja");
+    if (woSortBy === "dur") return totOf(a).dur - totOf(b).dur;
+    if (woSortBy === "tss") return (totOf(a).tss || 0) - (totOf(b).tss || 0);
+    return (a.id || "") < (b.id || "") ? -1 : 1;
+  };
+  items.sort((a, b) => baseCmp(a, b) * dirMul);
   const tfi = $("woTagFilterInfo");
   tfi.classList.toggle("hidden", !woTagSel);
   if (woTagSel) tfi.innerHTML = "タグ「" + escapeHtml(woTagSel) + "」で絞り込み中 <a href='#' id='woTagClear'>解除</a>";
@@ -2878,7 +2888,17 @@ $("woZwo").onclick = () => {
   downloadZwo($("woName").value.trim(), steps);
 };
 $("woQuery").oninput = () => { woQuery = $("woQuery").value.trim(); renderWorkouts(); };
-$("woSort").onchange = () => { woSortBy = $("woSort").value; renderWorkouts(); };
+$("woSort").value = woSortBy;
+$("woSortDir").value = woSortDir;
+$("woSort").onchange = () => {
+  woSortBy = $("woSort").value;
+  woSortDir = (woSortBy === "dur" || woSortBy === "tss") ? "desc" : "asc";
+  $("woSortDir").value = woSortDir;
+  localStorage.setItem("ridelog.woSortBy", woSortBy);
+  localStorage.setItem("ridelog.woSortDir", woSortDir);
+  renderWorkouts();
+};
+$("woSortDir").onchange = () => { woSortDir = $("woSortDir").value; localStorage.setItem("ridelog.woSortDir", woSortDir); renderWorkouts(); };
 $("woListSel").onchange = () => { woListSel = $("woListSel").value; renderWorkouts(); };
 $("woListsBtn").onclick = () => { renderWoListMgr(); $("woListMgr").classList.remove("hidden"); };
 $("woListsClose").onclick = () => $("woListMgr").classList.add("hidden");
