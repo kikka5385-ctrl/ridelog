@@ -137,7 +137,7 @@
 </head>
 <body>
 <header>
-  <h1>🚴 RideLog</h1><span class="ver">v4.3（並び順の昇順／降順）</span>
+  <h1>🚴 RideLog</h1><span class="ver">v4.4（計画変更の合図）</span>
 </header>
 <nav id="tabbar">
   <button data-nav="home" class="on">🏠 ホーム</button>
@@ -764,16 +764,18 @@ async function fetchPlans(manual) {
     // 窓口（スペース側）が正本。対象の日付だけを差し替え、それ以外のデータには触れない。
     // 適用中は同期の変更検知を止める（未送信の端末側変更はそのまま残り、通常同期で送られる）。
     syncApplying = true;
-    let n = 0, removed = 0;
+    let n = 0, removed = 0, protectedN = 0;
+    const protectedDates = getPlanChangeDates();
     try {
       for (const date of Object.keys(data.plans)) {
+        if (protectedDates.has(date)) { protectedN++; continue; }
         const v = data.plans[date];
         if (v === null) { await dbPlanDel(date); removed++; }
         else if (v && Array.isArray(v.steps)) { await dbPlanPut({ date: date, title: v.title || "", text: v.text || "", steps: v.steps, workoutId: v.workoutId }); n++; }
       }
     } finally { syncApplying = false; }
     localStorage.setItem("ridelog.plansLastFetch", new Date().toISOString());
-    if (manual || n || removed) toast("計画更新を反映しました（差し替え " + n + "件" + (removed ? "・解除 " + removed + "件" : "") + "）");
+    if (manual || n || removed) toast("計画更新を反映しました（差し替え " + n + "件" + (removed ? "・解除 " + removed + "件" : "") + (protectedN ? "・変更通知のある日 " + protectedN + "件は本人の変更を保護" : "") + "）");
     if (window.renderDashboard) window.renderDashboard();
     renderCalendar();
   } catch (e) {
@@ -1695,6 +1697,51 @@ async function signalReviewActivity(activityId, date, name) {
     });
   } catch (e) { /* 合図の失敗は無視する（19:30の日次レビューが拾う） */ }
 }
+/* --- 計画変更の合図（本人がアプリで計画を変更したら Muse 側へ知らせる） --- */
+function getPlanChangeOutbox() { try { return JSON.parse(localStorage.getItem("ridelog.planChangeOutbox") || "[]"); } catch (e) { return []; } }
+function setPlanChangeOutbox(a) { try { localStorage.setItem("ridelog.planChangeOutbox", JSON.stringify(a)); } catch (e) {} }
+function getPlanChangeDates() { return new Set(getPlanChangeOutbox().map(x => x.date)); }
+function signalPlanChange(date, kind, plan) {
+  try {
+    if (!date || !kind) return;
+    const entry = {
+      changeId: "pc" + Date.now().toString(36) + Math.floor(Math.random() * 1e6).toString(36),
+      date: date, kind: kind,
+      workout: plan ? { title: plan.title || "", text: plan.text || "", steps: plan.steps || [] } : null,
+      changedAt: new Date().toISOString(), sent: false
+    };
+    const ob = getPlanChangeOutbox(); ob.push(entry); setPlanChangeOutbox(ob);
+    flushPlanChanges();
+  } catch (e) { /* 合図の失敗で操作は止めない */ }
+}
+let pcFlushing = false;
+async function flushPlanChanges() {
+  if (pcFlushing) return;
+  const c = getSyncCfg(); if (!c) return;
+  pcFlushing = true;
+  try {
+    let ob = getPlanChangeOutbox();
+    for (const entry of ob) {
+      if (entry.sent) continue;
+      try {
+        const res = await fetch(c.url + "?token=" + encodeURIComponent(c.token), { method: "POST", body: JSON.stringify({ app: "ridelog-plan-change", changeId: entry.changeId, date: entry.date, kind: entry.kind, workout: entry.workout, changedAt: entry.changedAt }) });
+        const data = await res.json();
+        if (data && data.ok) entry.sent = true;
+      } catch (e) { /* 次回に再送する */ }
+    }
+    setPlanChangeOutbox(ob);
+    // 処理済み（窓口の未処理一覧から消えた）送信分は台帳から外し、その日の保護を解除する
+    try {
+      const res = await fetch(c.url + "?token=" + encodeURIComponent(c.token) + "&kind=plan-changes");
+      const data = await res.json();
+      if (data && data.changes) {
+        const pending = new Set(Object.keys(data.changes));
+        ob = getPlanChangeOutbox().filter(x => !x.sent || pending.has(x.changeId));
+        setPlanChangeOutbox(ob);
+      }
+    } catch (e) { /* 一覧が取れないときは保護を維持する */ }
+  } finally { pcFlushing = false; }
+}
 function icuImportedIds() { try { return new Set(JSON.parse(localStorage.getItem("ridelog.icuImported") || "[]")); } catch (e) { return new Set(); } }
 function icuFailedMap() { try { return JSON.parse(localStorage.getItem("ridelog.icuFailed") || "{}"); } catch (e) { return {}; } }
 async function maybeGunzip(buf) {
@@ -1959,7 +2006,7 @@ $("tdResendBtn").onclick = async () => {
   if (c && (!lastRf || Date.now() - new Date(lastRf).getTime() > 600000)) setTimeout(() => fetchReviews(false), 3500);
   const lastPf = localStorage.getItem("ridelog.plansLastFetch");
   if (c && (!lastPf || Date.now() - new Date(lastPf).getTime() > 600000)) setTimeout(() => fetchPlans(false), 4500);
-  if (c) { setTimeout(() => flushTdQueue(), 5500); setTimeout(() => pullTdStatus(), 6500); }
+  if (c) { setTimeout(() => flushTdQueue(), 5500); setTimeout(() => pullTdStatus(), 6500); setTimeout(() => flushPlanChanges(), 7500); }
 }
 if (getSyncCfg()) {
   $("syncUrl").value = localStorage.getItem("ridelog.syncUrl") || "";
@@ -2870,6 +2917,10 @@ $("woSave").onclick = async () => {
   const woListsArr = Array.from($("woListsPick").querySelectorAll("[data-wopick]:checked")).map(c => c.dataset.wopick);
   await dbWorkoutPut({ id: id, name: name, text: $("woText").value, steps: steps, memo: $("woMemo").value.trim(), tags: woTagsArr, lists: woListsArr, fav: $("woFav").checked });
   editWorkoutId = id;
+  try {
+    const placedDates = (await dbPlansAll()).filter(p => p.workoutId === id);
+    for (const p of placedDates) signalPlanChange(p.date, "edited", { title: name, text: $("woText").value, steps: steps });
+  } catch (e) { /* 合図の失敗で保存は止めない */ }
   toast("ワークアウト「" + name + "」を保存しました");
   $("workoutEditor").classList.add("hidden");
   renderWorkouts();
@@ -2979,7 +3030,9 @@ $("ppPlace").onclick = async () => {
   const list = await dbWorkoutsAll();
   const w = list.find(x => x.id === $("ppSelect").value);
   if (!w) { toast("配置できるワークアウトがありません"); return; }
+  const existed = (await dbPlansAll()).some(p => p.date === editDate);
   await dbPlanPut({ date: editDate, title: w.name, text: w.text, steps: w.steps, workoutId: w.id });
+  signalPlanChange(editDate, existed ? "replaced" : "placed", { title: w.name, text: w.text, steps: w.steps });
   if ((w.steps || []).length) queueTdShare(editDate, "upsert");
   toast(editDate + " に「" + (w.name || "（無題）") + "」を配置しました");
   $("placePanel").classList.add("hidden");
@@ -2989,6 +3042,7 @@ $("ppRemove").onclick = async () => {
   if (!editDate) return;
   if (!confirm(editDate + " の配置を外しますか？")) return;
   await dbPlanDel(editDate);
+  signalPlanChange(editDate, "removed", null);
   queueTdShare(editDate, "delete");
   $("placePanel").classList.add("hidden");
   toast("配置を外しました"); renderWeek();
