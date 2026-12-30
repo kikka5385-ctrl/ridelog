@@ -137,7 +137,7 @@
 </head>
 <body>
 <header>
-  <h1>🚴 RideLog</h1><span class="ver">v4.6（保存ボタンの位置）</span>
+  <h1>🚴 RideLog</h1><span class="ver">v4.7（再読み込みで画面を復元）</span>
 </header>
 <nav id="tabbar">
   <button data-nav="home" class="on">🏠 ホーム</button>
@@ -2609,6 +2609,7 @@ async function renderWeek() {
 let calMode = "month";
 let monthCursor = (() => { const d = new Date(); return new Date(d.getFullYear(), d.getMonth(), 1); })();
 async function renderCalendar() {
+  try { sessionStorage.setItem("ridelog.restoreCal", JSON.stringify({ mode: calMode, weekStart: fmtDate(Math.floor(weekStart.getTime() / 1000)), monthCursor: monthCursor.getFullYear() + "-" + String(monthCursor.getMonth() + 1).padStart(2, "0") + "-01" })); } catch (e) {}
   const plans = await dbPlansAll();
   const hasPlans = plans.length > 0;
   $("modeWeek").style.display = hasPlans ? "" : "none";
@@ -3226,6 +3227,7 @@ function showPage(name, opts) {
   const prevPage = currentPage;
   if (name !== "detail") lastPage = name;
   currentPage = name;
+  try { sessionStorage.setItem("ridelog.restore", JSON.stringify({ page: name, id: name === "detail" ? currentId : null })); } catch (e) {}
   document.querySelectorAll(".page").forEach(s => s.classList.toggle("on", s.dataset.page === name));
   document.querySelectorAll("#tabbar button").forEach(b => b.classList.toggle("on", b.dataset.nav === name));
   window.scrollTo(0, 0);
@@ -3277,6 +3279,27 @@ $("wipeBtn").onclick = async () => {
   toast("消去しました。再読み込みします");
   setTimeout(() => location.reload(), 700);
 };
+
+/* ================= 再読み込み時の画面復元 =================
+   同じタブ／セッション内での再読み込みでは、ホームに戻らず元の画面に戻す。
+   アプリを開き直したとき（新しいセッション）は従来どおりホームから。 */
+(function restoreNav() {
+  try {
+    const r = JSON.parse(sessionStorage.getItem("ridelog.restore") || "null");
+    if (!r || !r.page || r.page === "home") return;
+    const cal = JSON.parse(sessionStorage.getItem("ridelog.restoreCal") || "null");
+    if (cal) {
+      if (cal.mode) calMode = cal.mode;
+      if (cal.weekStart) weekStart = new Date(cal.weekStart + "T00:00:00");
+      if (cal.monthCursor) monthCursor = new Date(cal.monthCursor + "T00:00:00");
+    }
+    if (r.page === "detail" && r.id) {
+      dbHas(r.id).then(ok => { if (ok) showDetail(r.id); });
+    } else if (["calendar", "workouts", "analysis", "settings"].indexOf(r.page) >= 0) {
+      showPage(r.page, { replace: true });
+    }
+  } catch (e) {}
+})();
 
 /* ================= PWA ================= */
 if ("serviceWorker" in navigator && location.protocol.startsWith("http")) {
