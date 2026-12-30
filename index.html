@@ -137,7 +137,7 @@
 </head>
 <body>
 <header>
-  <h1>🚴 RideLog</h1><span class="ver">v4.4（計画変更の合図）</span>
+  <h1>🚴 RideLog</h1><span class="ver">v4.5（配置パネルで内容編集）</span>
 </header>
 <nav id="tabbar">
   <button data-nav="home" class="on">🏠 ホーム</button>
@@ -272,6 +272,18 @@
       <button class="danger" id="ppRemove">配置を外す</button>
     </div>
     <div class="meta" id="ppInfo" style="margin-top:6px"></div>
+    <div style="margin-top:12px; border-top:1px solid var(--line); padding-top:10px">
+      <div class="meta" style="margin-bottom:6px">この日の内容を直接編集（配置済みの内容が入っています。配置が無い日は、選択中のワークアウトの内容が入ります）</div>
+      <input type="text" id="ppName" placeholder="ワークアウト名" style="width:100%; padding:8px; border:1px solid var(--line); border-radius:6px; margin-bottom:8px">
+      <textarea id="ppText" rows="10" style="width:100%; padding:8px; border:1px solid var(--line); border-radius:6px; font-family:monospace"></textarea>
+      <canvas id="ppChart" height="110" style="width:100%; margin-top:6px"></canvas>
+      <div class="meta" id="ppTotals" style="margin:4px 0 8px"></div>
+      <div class="row">
+        <button id="ppSaveEdit">この日の内容として保存</button>
+        <button class="sub" id="ppLoadSel">選択中のワークアウトを読み込む</button>
+      </div>
+      <div class="meta" style="margin-top:6px">保存すると、この日の計画だけが変わります（ライブラリのワークアウト本体は変わりません）。TrainerDay 共有と計画変更の合図も送られます。</div>
+    </div>
   </div>
 
 </section>
@@ -3013,6 +3025,9 @@ async function openPlanEditor(dateStr) {
   $("ppSelect").innerHTML = list.length ? list.map(w => "<option value='" + w.id + "'>" + escapeHtml(w.name || "（無題）") + "</option>").join("") : "<option value=''>（ワークアウトがありません）</option>";
   $("ppRemove").style.display = p ? "" : "none";
   updatePpInfo(list);
+  if (p) { $("ppName").value = p.title || ""; $("ppText").value = p.text || ""; }
+  else { const w0 = list.find(x => x.id === $("ppSelect").value); if (w0) { $("ppName").value = w0.name || ""; $("ppText").value = w0.text || ""; } }
+  updatePpPreview();
   $("placePanel").classList.remove("hidden");
   $("placePanel").scrollIntoView({ behavior: "smooth" });
 }
@@ -3023,7 +3038,56 @@ async function updatePpInfo(list) {
   const tot = planTotals(w.steps || [], getFtp());
   $("ppInfo").textContent = "選択中：" + (w.name || "（無題）") + " / " + fmtDur(tot.dur) + " / 推定TSS " + (tot.tss != null ? tot.tss : "-");
 }
-$("ppSelect").onchange = () => updatePpInfo();
+$("ppSelect").onchange = async () => {
+  updatePpInfo();
+  const plans = await dbPlansAll();
+  const has = plans.some(p => p.date === editDate);
+  if (!has) {
+    const list = await dbWorkoutsAll();
+    const w = list.find(x => x.id === $("ppSelect").value);
+    if (w) { $("ppName").value = w.name || ""; $("ppText").value = w.text || ""; updatePpPreview(); }
+  }
+};
+function updatePpPreview() {
+  const ftp = getFtp();
+  const { steps, errors } = parsePrescription($("ppText").value, ftp);
+  drawProfile(steps, ftp, $("ppChart"));
+  const t = planTotals(steps, ftp);
+  $("ppTotals").textContent = steps.length
+    ? "合計 " + fmtDur(t.dur) + " / 推定NP " + (t.np != null ? Math.round(t.np) + "W" : "-") + " / 推定TSS " + (t.tss != null ? t.tss : "-") + (errors.length ? "（読めない行：" + errors.join(", ") + "行目）" : "")
+    : (errors.length ? "読めない行：" + errors.join(", ") + "行目" : "ステップがありません");
+  return { steps, errors };
+}
+$("ppText").addEventListener("input", updatePpPreview);
+$("ppLoadSel").onclick = async () => {
+  const list = await dbWorkoutsAll();
+  const w = list.find(x => x.id === $("ppSelect").value);
+  if (!w) { toast("読み込めるワークアウトがありません"); return; }
+  $("ppName").value = w.name || ""; $("ppText").value = w.text || ""; updatePpPreview();
+  toast("選択中のワークアウトを読み込みました（保存するまでは反映されません）");
+};
+$("ppSaveEdit").onclick = async () => {
+  if (!editDate) return;
+  const { steps, errors } = updatePpPreview();
+  if (errors.length) { toast("読めない行があります：" + errors.join(", ") + "行目"); return; }
+  if (!steps.length) { toast("ステップがありません"); return; }
+  const title = $("ppName").value.trim() || "（無題）";
+  const text = $("ppText").value;
+  const plans = await dbPlansAll();
+  const cur = plans.find(p => p.date === editDate);
+  let workoutId = cur ? (cur.workoutId || null) : null;
+  if (workoutId) {
+    const list = await dbWorkoutsAll();
+    const src = list.find(x => x.id === workoutId);
+    if (!src || src.text !== text || (src.name || "") !== title) workoutId = null;
+  }
+  await dbPlanPut({ date: editDate, title: title, text: text, steps: steps, workoutId: workoutId });
+  signalPlanChange(editDate, "edited", { title: title, text: text, steps: steps });
+  queueTdShare(editDate, "upsert");
+  toast(editDate + " の内容を保存しました");
+  $("placePanel").classList.add("hidden");
+  renderCalendar();
+};
 $("ppClose").onclick = () => $("placePanel").classList.add("hidden");
 $("ppPlace").onclick = async () => {
   if (!editDate) return;
@@ -3036,7 +3100,7 @@ $("ppPlace").onclick = async () => {
   if ((w.steps || []).length) queueTdShare(editDate, "upsert");
   toast(editDate + " に「" + (w.name || "（無題）") + "」を配置しました");
   $("placePanel").classList.add("hidden");
-  renderWeek();
+  renderCalendar();
 };
 $("ppRemove").onclick = async () => {
   if (!editDate) return;
@@ -3045,7 +3109,7 @@ $("ppRemove").onclick = async () => {
   signalPlanChange(editDate, "removed", null);
   queueTdShare(editDate, "delete");
   $("placePanel").classList.add("hidden");
-  toast("配置を外しました"); renderWeek();
+  toast("配置を外しました"); renderCalendar();
 };
 /* 旧バージョンのローカル保存ライブラリがあれば、ワークアウトへ移す */
 (async function migrateLibrary() {
