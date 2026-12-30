@@ -124,7 +124,7 @@
 </head>
 <body>
 <header>
-  <h1>🚴 RideLog</h1><span class="ver">v3.25（週サマリー帯）</span>
+  <h1>🚴 RideLog</h1><span class="ver">v3.26（今日カードにプロファイル）</span>
 </header>
 <nav id="tabbar">
   <button data-nav="home" class="on">🏠 ホーム</button>
@@ -1507,6 +1507,7 @@ window.renderDashboard = async function () {
   } else if (tp) {
     const tot = planTotals(tp.steps || [], ftp);
     todayHtml += "<div style='margin-top:4px'><b>" + escapeHtml(tp.title || "計画") + "</b> <span class='meta'>" + fmtDur(tot.dur) + " / 推定NP " + (tot.np != null ? tot.np + "W" : "-") + " / 推定TSS " + (tot.tss != null ? tot.tss : "-") + "</span></div>";
+    if (tp.steps && tp.steps.length) todayHtml += "<canvas class='planprof' data-todayprof='1' height='110' style='width:100%; margin-top:4px'></canvas>";
   } else {
     todayHtml += "<div style='margin-top:4px'>今日の計画はありません</div>";
   }
@@ -1522,6 +1523,8 @@ window.renderDashboard = async function () {
   const tomPlan = plans.find(p => p.date === tomStr);
   todayHtml += "<div class='meta' style='margin-top:8px'>明日：" + (tomPlan ? escapeHtml(tomPlan.title || "計画") + "（" + fmtDur(planTotals(tomPlan.steps || [], ftp).dur) + "）" : "計画なし") + "</div>";
   $("dashToday").innerHTML = todayHtml;
+  const tcv = $("dashToday").querySelector("canvas[data-todayprof]");
+  if (tcv && tp) drawProfile(tp.steps || [], ftp, tcv);
   $("dashPlanBtn").onclick = () => { showPage("calendar"); openPlanEditor(todayStr); };
   $("dashToday").querySelectorAll("[data-strength]").forEach(chk => chk.onchange = () => setStrength(chk.dataset.strength, chk.checked));
   // フィットネス要約
