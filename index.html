@@ -137,7 +137,7 @@
 </head>
 <body>
 <header>
-  <h1>🚴 RideLog</h1><span class="ver">v4.0（ワークアウト刷新＋TrainerDay共有）</span>
+  <h1>🚴 RideLog</h1><span class="ver">v4.1（月表示から配置・TD共有の理由表示）</span>
 </header>
 <nav id="tabbar">
   <button data-nav="home" class="on">🏠 ホーム</button>
@@ -2536,6 +2536,7 @@ async function renderWeek() {
   $("weekGrid").querySelectorAll("canvas[data-spark]").forEach(cv => drawFeedProfile(cv, actById[cv.dataset.spark]));
   $("weekGrid").querySelectorAll("[data-wact]").forEach(el => el.onclick = e => { e.stopPropagation(); showDetail(el.dataset.wact); });
   $("weekGrid").querySelectorAll("canvas.planprof").forEach(cv => { const p = planMap[cv.dataset.planprof]; if (p) drawProfile(p.steps || [], ftp, cv); });
+  $("weekGrid").querySelectorAll("[data-tdmsg]").forEach(ch => ch.onclick = e => { e.stopPropagation(); const st = getTdStatus()[ch.dataset.tdmsg]; toast("TrainerDay共有：" + (st ? (st.msg || st.status) : "状態なし")); });
   $("weekGrid").querySelectorAll("[data-strength-wrap]").forEach(w => w.onclick = e => e.stopPropagation());
   $("weekGrid").querySelectorAll("[data-strength]").forEach(chk => chk.onchange = () => setStrength(chk.dataset.strength, chk.checked));
   $("weekGrid").querySelectorAll("[data-date]").forEach(el => el.onclick = () => openPlanEditor(el.dataset.date));
@@ -2589,7 +2590,7 @@ async function renderMonth() {
         + (r ? " <span style='color:" + verdictColor(r.verdict) + "'>●</span>" : "")
         + (strengthDoneFor(ds, rmapM) ? " <span style='color:var(--green-d); font-size:10px'>筋✓</span>" : "")
         + "</div>";
-      if (p) inner += "<div class='mp-plan'>" + escapeHtml(p.title || "計画") + "</div>";
+      if (p) inner += "<div class='mp-plan' data-mplan='" + ds + "' style='cursor:pointer'>" + escapeHtml(p.title || "計画") + "</div>";
       if (a) {
         wkDur += a.dur; wkTss += a.tss;
         let best = null;
@@ -2615,7 +2616,29 @@ async function renderMonth() {
     $("monthDayPanel").classList.remove("hidden");
     $("monthDayPanel").querySelectorAll("[data-mact2]").forEach(el2 => el2.onclick = () => showDetail(el2.dataset.mact2));
   };
+  const openDayPanel = ds => {
+    const p = planMap[ds]; const a = actMap[ds];
+    const ftp2 = getFtp();
+    let ph = "<b>" + ds + "</b>";
+    if (p) { const t = planTotals(p.steps || [], ftp2); ph += "<div style='margin-top:5px'>計画：<b>" + escapeHtml(p.title || "計画") + "</b> <span class='meta'>" + fmtDur(t.dur) + " / 推定TSS " + (t.tss != null ? Math.round(t.tss) : "-") + "</span>" + tdChipHtml(ds) + "</div>"; }
+    else ph += "<div class='meta' style='margin-top:5px'>計画なし</div>";
+    ph += "<div class='row' style='margin-top:7px'><button class='sub' data-mpanel-place='" + ds + "'>" + (p ? "配置を変更" : "ワークアウトを配置") + "</button><button class='sub' data-mpanel-week='" + ds + "'>週表示で開く</button></div>";
+    if (a && a.items.length) {
+      const items = a.items.slice().sort((x, y2) => y2.start - x.start);
+      ph += items.map(x => "<div data-mact2='" + x.id + "' style='margin-top:6px; padding:6px 8px; border:1px solid var(--line); border-left:5px solid " + actClass(x).color + "; border-radius:6px; cursor:pointer'><b>" + escapeHtml(actDisplayName(x, p ? p.title : null)) + "</b> <span class='meta'>" + fmtDur(x.durSec) + " / TSS " + (x.tss != null ? Math.round(x.tss) : "-") + "</span></div>").join("");
+    }
+    $("monthDayPanel").innerHTML = ph;
+    $("monthDayPanel").classList.remove("hidden");
+    $("monthDayPanel").querySelectorAll("[data-mact2]").forEach(el2 => el2.onclick = () => showDetail(el2.dataset.mact2));
+    $("monthDayPanel").querySelectorAll("[data-mpanel-place]").forEach(b => b.onclick = () => openPlanEditor(b.dataset.mpanelPlace));
+    $("monthDayPanel").querySelectorAll("[data-mpanel-week]").forEach(b => b.onclick = () => {
+      const d = new Date(b.dataset.mpanelWeek + "T00:00:00");
+      const dow = (d.getDay() + 6) % 7; d.setDate(d.getDate() - dow);
+      weekStart = d; calMode = "week"; renderCalendar();
+    });
+  };
   $("monthGrid").querySelectorAll("[data-mact]").forEach(el => el.onclick = e => { e.stopPropagation(); openDayActs(el.dataset.mact); });
+  $("monthGrid").querySelectorAll("[data-mplan]").forEach(el => el.onclick = e => { e.stopPropagation(); openDayPanel(el.dataset.mplan); });
   $("monthGrid").querySelectorAll("[data-date]").forEach(el => el.onclick = () => {
     const ds = el.dataset.date;
     if (weekHasPlan[mondayOfStr(ds)]) {
@@ -2624,7 +2647,7 @@ async function renderMonth() {
       weekStart = d; calMode = "week"; renderCalendar();
       return;
     }
-    openDayActs(ds);
+    openDayPanel(ds);
   });
 }
 $("modeWeek").onclick = () => { const d = new Date(); const dow = (d.getDay() + 6) % 7; d.setDate(d.getDate() - dow); d.setHours(0, 0, 0, 0); weekStart = d; calMode = "week"; renderCalendar(); };
@@ -2754,7 +2777,8 @@ async function renderWorkouts() {
   if (woTagSel) items = items.filter(w => (w.tags || []).includes(woTagSel));
   if (woQuery) { const q = woQuery.toLowerCase(); items = items.filter(w => (w.name || "").toLowerCase().includes(q) || (w.memo || "").toLowerCase().includes(q) || (w.tags || []).some(t => t.toLowerCase().includes(q))); }
   const totOf = w => planTotals(w.steps || [], ftp);
-  if (woSortBy === "name") items.sort((a, b) => (a.name || "").localeCompare(b.name || "", "ja"));
+  if (woSortBy === "created") items.sort((a, b) => (a.id || "") < (b.id || "") ? -1 : 1);
+  else if (woSortBy === "name") items.sort((a, b) => (a.name || "").localeCompare(b.name || "", "ja"));
   else if (woSortBy === "dur") items.sort((a, b) => totOf(b).dur - totOf(a).dur);
   else if (woSortBy === "tss") items.sort((a, b) => (totOf(b).tss || 0) - (totOf(a).tss || 0));
   const tfi = $("woTagFilterInfo");
@@ -3030,10 +3054,11 @@ async function pullTdStatus() {
 }
 function tdChipHtml(ds) {
   const st = getTdStatus()[ds]; if (!st) return "";
-  if (st.status === "shared") return "<span class='tdchip' style='background:#3c6e1f'>TD共有済み</span>";
-  if (st.status === "pending") return "<span class='tdchip' style='background:#d96c00'>TD要確認</span>";
-  if (st.status === "queued") return "<span class='tdchip' style='background:#607d8b'>TD共有待ち</span>";
-  if (st.status === "error") return "<span class='tdchip' style='background:#c62828'>TD未共有</span>";
+  const msgAttr = " data-tdmsg='" + ds + "'";
+  if (st.status === "shared") return "<span class='tdchip'" + msgAttr + " style='background:#3c6e1f'>TD共有済み</span>";
+  if (st.status === "pending") return "<span class='tdchip'" + msgAttr + " style='background:#d96c00'>TD要確認</span>";
+  if (st.status === "queued") return "<span class='tdchip'" + msgAttr + " style='background:#607d8b'>TD共有待ち</span>";
+  if (st.status === "error") return "<span class='tdchip'" + msgAttr + " style='background:#c62828'>TD未共有</span>";
   return "";
 }
 function updateTdStatusLine() {
@@ -3041,7 +3066,11 @@ function updateTdStatusLine() {
   const st = getTdStatus(); const q = getTdQueue();
   const counts = {};
   Object.values(st).forEach(v => counts[v.status] = (counts[v.status] || 0) + 1);
-  el.textContent = "TrainerDay共有：共有済み " + (counts.shared || 0) + "件／要確認 " + (counts.pending || 0) + "件／未共有 " + (counts.error || 0) + "件／待ち " + Object.keys(q).length + "件";
+  let line = "TrainerDay共有：共有済み " + (counts.shared || 0) + "件／要確認 " + (counts.pending || 0) + "件／未共有 " + (counts.error || 0) + "件／待ち " + Object.keys(q).length + "件";
+  let latest = null;
+  Object.keys(st).forEach(d => { const v = st[d]; if ((v.status === "error" || v.status === "pending") && v.msg && (!latest || (v.at || "") > (latest.v.at || ""))) latest = { d: d, v: v }; });
+  if (latest) line += "\n直近の結果（" + latest.d + "）：" + latest.v.msg;
+  el.textContent = line;
 }
 
 /* ================= ページ遷移（ブラウザ／端末の戻る操作対応） ================= */
