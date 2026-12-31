@@ -139,7 +139,7 @@
 </head>
 <body>
 <header>
-  <h1>🚴 RideLog</h1><span class="ver">v5.0（分析ページ統合）</span>
+  <h1>🚴 RideLog</h1><span class="ver">v5.1（横軸ラベル・Totals統合・ケイデンス）</span>
 </header>
 <nav id="tabbar">
   <button data-nav="home" class="on">🏠 ホーム</button>
@@ -341,12 +341,18 @@
       <span class="chip" data-tu="week">週平均</span>
       <span class="chip" data-tu="day">日平均</span>
     </div>
-    <div class="tcharts">
-      <div><div class="meta">時間（h）</div><canvas id="tChTime" height="110" style="width:100%"></canvas></div>
-      <div><div class="meta">距離（km）</div><canvas id="tChDist" height="110" style="width:100%"></canvas></div>
-      <div><div class="meta">負荷（TSS）</div><canvas id="tChLoad" height="110" style="width:100%"></canvas></div>
-      <div><div class="meta">消費カロリー（kcal）</div><canvas id="tChKcal" height="110" style="width:100%"></canvas></div>
+    <div class="meta" style="margin-top:10px">週ごとの推移（4項目を1つのグラフにまとめています。各項目の高さは、その項目の期間内最大の週を100%とした相対表示です。タップでその週の実数が出ます）</div>
+    <canvas id="tChAll" height="150" style="width:100%"></canvas>
+    <div class="row" style="gap:12px">
+      <span><span style="color:#3c6e1f">■</span> 時間</span>
+      <span><span style="color:#1565c0">■</span> 距離</span>
+      <span><span style="color:#c62828">■</span> 負荷</span>
+      <span><span style="color:#ef6c00">■</span> 消費カロリー</span>
     </div>
+    <div class="meta" id="tAllReadout"></div>
+    <div class="meta" style="margin-top:10px">ゾーン別滞在時間（週ごと）</div>
+    <canvas id="tChZone" height="130" style="width:100%"></canvas>
+    <div class="meta" id="tZoneLegend"></div>
     <h2 style="margin-top:14px">週次サマリ</h2>
     <div id="tWeekly"></div>
   </div>
@@ -665,7 +671,7 @@ function summarize(parsed, name, ftp) {
   const avgPower = ses[20] != null ? ses[20] : (pwVals.length ? Math.round(pwVals.reduce((s, x) => s + x, 0) / pwVals.length) : null);
   const maxPower = pwVals.length ? Math.max.apply(null, pwVals) : null;
   const hrs = recs.map(r => r.hr).filter(v => v != null);
-  const cads = recs.map(r => r.cadence).filter(v => v != null);
+  const cads = recs.map(r => r.cadence).filter(v => v != null && v > 5); // 平均ケイデンスはペダリング中（5rpm超）だけ
   const tss = (np != null && dur) ? Math.round(dur * np * (np / ftp) / (ftp * 3600) * 100 * 10) / 10 : null;
   const pwPts = recs.map(r => ({ t: r.t, v: r.power }));
   const mmp = {};
@@ -1057,9 +1063,9 @@ function computeWbal(a) {
 function computeBlocks(a, plan) {
   if (!plan || !(plan.steps || []).length || !a.series) return null;
   const s = a.series, dt = s.step || 1;
-  const avgIn = (arr, t0, t1) => {
+  const avgIn = (arr, t0, t1, minV) => {
     const vals = [];
-    for (let i = 0; i < arr.length; i++) { const t = i * dt; if (t >= t0 && t < t1 && arr[i] != null) vals.push(arr[i]); }
+    for (let i = 0; i < arr.length; i++) { const t = i * dt; if (t >= t0 && t < t1 && arr[i] != null && (minV == null || arr[i] >= minV)) vals.push(arr[i]); }
     return vals.length ? Math.round(vals.reduce((x, y) => x + y, 0) / vals.length) : null;
   };
   let t = 0;
@@ -1071,7 +1077,7 @@ function computeBlocks(a, plan) {
       target: st.from != null ? Math.round(st.from) + "→" + Math.round(st.to) + "W" : (st.watts != null ? Math.round(st.watts) + "W" : "-"),
       power: covered > 0 ? avgIn(s.power, t0, t0 + covered) : null,
       hr: covered > 0 ? avgIn(s.hr, t0, t0 + covered) : null,
-      cadence: covered > 0 ? avgIn(s.cadence, t0, t0 + covered) : null
+      cadence: covered > 0 ? avgIn(s.cadence, t0, t0 + covered, 6) : null
     };
   });
 }
@@ -2320,23 +2326,70 @@ function updatePwReadout() {
   $("pwReadout").textContent = txt;
 }
 /* ---------- Totals ---------- */
-function drawBarChart(c, vals, color, fmt) {
-  if (!c || !c.clientWidth) return;
+const TOTALS_METRICS = [
+  { key: "dur", label: "時間", color: "#3c6e1f", fmt: v => (Math.round(v / 360) / 10) + "h" },
+  { key: "dist", label: "距離", color: "#1565c0", fmt: v => (Math.round(v / 100) / 10) + "km" },
+  { key: "load", label: "負荷", color: "#c62828", fmt: v => String(Math.round(v)) },
+  { key: "kcal", label: "消費カロリー", color: "#ef6c00", fmt: v => Math.round(v) + "kcal" }
+];
+let totalsView = null, totalsCursor = -1;
+function drawTotalsAll() {
+  const c = $("tChAll"); if (!c || !c.clientWidth || !totalsView) return;
   const dpr = window.devicePixelRatio || 1;
-  const w = c.clientWidth, h = 110;
+  const w = c.clientWidth, h = 150;
   c.width = w * dpr; c.height = h * dpr;
   const ctx = c.getContext("2d"); ctx.scale(dpr, dpr);
-  const max = Math.max.apply(null, vals.concat([0])) * 1.1 || 1;
-  const n = vals.length; if (!n) return;
-  const bw = w / n;
-  ctx.font = "10px sans-serif";
-  vals.forEach((v, i) => {
-    const bh = (v / max) * (h - 26);
-    ctx.fillStyle = color;
-    ctx.fillRect(i * bw + bw * 0.15, h - 14 - bh, bw * 0.7, bh);
+  const wkKeys = totalsView.wkKeys, bucket = totalsView.bucket;
+  const n = wkKeys.length; if (!n) return;
+  const maxes = {};
+  for (const m of TOTALS_METRICS) maxes[m.key] = Math.max.apply(null, wkKeys.map(k => bucket[k][m.key]).concat([0])) || 1;
+  const gw = w / n, bw = gw * 0.8 / 4, base = h - 14, top = 8;
+  wkKeys.forEach((k, i) => {
+    TOTALS_METRICS.forEach((m, mi) => {
+      const bh = bucket[k][m.key] / maxes[m.key] * (base - top);
+      ctx.fillStyle = m.color;
+      ctx.fillRect(i * gw + gw * 0.1 + mi * bw, base - bh, Math.max(1, bw * 0.85), bh);
+    });
+    if (i === totalsCursor) { ctx.strokeStyle = "#555"; ctx.strokeRect(i * gw + 1, top - 3, gw - 2, base - top + 3); }
   });
-  ctx.fillStyle = "#999";
-  ctx.fillText("最大 " + fmt(Math.max.apply(null, vals)), 2, 10);
+  ctx.font = "9px sans-serif"; ctx.fillStyle = "#999"; ctx.textAlign = "center";
+  const every = Math.max(1, Math.ceil(n / 6));
+  wkKeys.forEach((k, i) => { if (i % every === 0 || i === n - 1) ctx.fillText(k.slice(5).replace("-", "/"), Math.max(16, Math.min(w - 16, i * gw + gw / 2)), h - 2); });
+  ctx.textAlign = "left";
+}
+function drawTotalsZone() {
+  const c = $("tChZone"); if (!c || !c.clientWidth || !totalsView) return;
+  const dpr = window.devicePixelRatio || 1;
+  const w = c.clientWidth, h = 130;
+  c.width = w * dpr; c.height = h * dpr;
+  const ctx = c.getContext("2d"); ctx.scale(dpr, dpr);
+  const wkKeys = totalsView.wkKeys, bucket = totalsView.bucket;
+  const n = wkKeys.length; if (!n) return;
+  let maxT = 0;
+  for (const k of wkKeys) { const t = bucket[k].zones.reduce((x, y) => x + y, 0); if (t > maxT) maxT = t; }
+  if (!maxT) { ctx.fillStyle = "#999"; ctx.font = "12px sans-serif"; ctx.fillText("ゾーン情報のある記録がありません", 8, 20); return; }
+  const gw = w / n, base = h - 14, top = 8;
+  wkKeys.forEach((k, i) => {
+    let y = base;
+    for (let z = 0; z < 7; z++) {
+      const bh = bucket[k].zones[z] / maxT * (base - top);
+      if (bh <= 0) continue;
+      ctx.fillStyle = FEED_ZONE_COLORS[z];
+      ctx.fillRect(i * gw + gw * 0.15, y - bh, gw * 0.7, bh);
+      y -= bh;
+    }
+    if (i === totalsCursor) { ctx.strokeStyle = "#555"; ctx.strokeRect(i * gw + 1, top - 3, gw - 2, base - top + 3); }
+  });
+  ctx.font = "9px sans-serif"; ctx.fillStyle = "#999"; ctx.textAlign = "center";
+  const every = Math.max(1, Math.ceil(n / 6));
+  wkKeys.forEach((k, i) => { if (i % every === 0 || i === n - 1) ctx.fillText(k.slice(5).replace("-", "/"), Math.max(16, Math.min(w - 16, i * gw + gw / 2)), h - 2); });
+  ctx.textAlign = "left";
+}
+function updateTotalsReadout() {
+  if (!totalsView || totalsCursor < 0 || !totalsView.wkKeys[totalsCursor]) return;
+  const k = totalsView.wkKeys[totalsCursor];
+  const b = totalsView.bucket[k];
+  $("tAllReadout").textContent = k.slice(5).replace("-", "/") + "の週：" + TOTALS_METRICS.map(m => m.label + " " + m.fmt(b[m.key])).join(" ／ ");
 }
 function renderTotalsSec(all, range, fit, plans) {
   const acts = all.filter(a => a.date >= range.from && a.date <= range.to);
@@ -2361,16 +2414,23 @@ function renderTotalsSec(all, range, fit, plans) {
   ];
   $("tCards").innerHTML = stats.map(([k, v]) => "<div class='stat'><div class='k'>" + k + "</div><div class='v'>" + v + "</div></div>").join("")
     + (totalsUnit !== "total" ? "<div class='meta' style='grid-column:1/-1'>実施日数と平均IFは単位切替の対象外です。期間は " + days + "日間。</div>" : "");
-  // 週ごとの棒グラフ
+  // 週ごとの推移（統合グラフ＋ゾーン別滞在時間）
   const wkKeys = [];
   for (let d = mondayOf(range.from); d <= range.to; d = aAddDays(d, 7)) wkKeys.push(d);
   const bucket = {};
-  wkKeys.forEach(k => bucket[k] = { dur: 0, dist: 0, load: 0, kcal: 0 });
-  for (const a of acts) { const k = mondayOf(a.date); if (bucket[k]) { bucket[k].dur += a.durSec || 0; bucket[k].dist += a.distM || 0; bucket[k].load += a.tss || 0; bucket[k].kcal += kcalOf(a) || 0; } }
-  drawBarChart($("tChTime"), wkKeys.map(k => Math.round(bucket[k].dur / 360) / 10), "#3c6e1f", v => v + "h");
-  drawBarChart($("tChDist"), wkKeys.map(k => Math.round(bucket[k].dist / 100) / 10), "#1565c0", v => v + "km");
-  drawBarChart($("tChLoad"), wkKeys.map(k => Math.round(bucket[k].load)), "#c62828", v => String(v));
-  drawBarChart($("tChKcal"), wkKeys.map(k => Math.round(bucket[k].kcal)), "#ef6c00", v => v + "kcal");
+  wkKeys.forEach(k => bucket[k] = { dur: 0, dist: 0, load: 0, kcal: 0, zones: [0, 0, 0, 0, 0, 0, 0] });
+  for (const a of acts) {
+    const k = mondayOf(a.date); if (!bucket[k]) continue;
+    const b = bucket[k];
+    b.dur += a.durSec || 0; b.dist += a.distM || 0; b.load += a.tss || 0; b.kcal += kcalOf(a) || 0;
+    if (a.zones) for (let z = 0; z < 7; z++) b.zones[z] += a.zones[z] || 0;
+  }
+  totalsView = { wkKeys: wkKeys, bucket: bucket };
+  if (totalsCursor < 0 || totalsCursor >= wkKeys.length) totalsCursor = wkKeys.length - 1;
+  drawTotalsAll(); drawTotalsZone(); updateTotalsReadout();
+  const zTot = [0, 0, 0, 0, 0, 0, 0]; let zSum = 0;
+  for (const k of wkKeys) for (let z = 0; z < 7; z++) { zTot[z] += bucket[k].zones[z]; zSum += bucket[k].zones[z]; }
+  $("tZoneLegend").innerHTML = zSum ? "期間合計：" + [0, 1, 2, 3, 4, 5, 6].map(z => "<span style='color:" + FEED_ZONE_COLORS[z] + "'>■</span> Z" + (z + 1) + " " + (Math.round(zTot[z] / 360) / 10) + "h（" + Math.round(zTot[z] / zSum * 100) + "%）").join(" ／ ") : "";
   // 週次サマリ（展開式）
   const fitMap = {}; fit.pts.forEach(p => { if (!p.proj) fitMap[p.date] = p; });
   const wkActs = {};
@@ -2419,9 +2479,10 @@ function renderFitnessSec(fit, range, today) {
   const wVals = pts.map(p => weightAt(p.date));
   const fVals = pts.map(p => ftpAt(p.date));
   const kVals = pts.map((p, i) => wVals[i] ? Math.round(fVals[i] / wVals[i] * 100) / 100 : null);
-  drawLineChart($("fChWeight"), [{ color: "#1565c0", values: wVals, ownScale: true, unit: "kg" }], 0);
-  drawLineChart($("fChFtp"), [{ color: "#ef6c00", values: fVals, ownScale: true, unit: "W" }], 0);
-  drawLineChart($("fChWkg"), [{ color: "#6a1b9a", values: kVals, ownScale: true, unit: "W/kg" }], 0);
+  const dateOpts = { dates: pts.map(p => p.date) };
+  drawLineChart($("fChWeight"), [{ color: "#1565c0", values: wVals, ownScale: true, unit: "kg" }], 0, dateOpts);
+  drawLineChart($("fChFtp"), [{ color: "#ef6c00", values: fVals, ownScale: true, unit: "W" }], 0, dateOpts);
+  drawLineChart($("fChWkg"), [{ color: "#6a1b9a", values: kVals, ownScale: true, unit: "W/kg" }], 0, dateOpts);
 }
 function fitScales() {
   const pts = fitView.pts;
@@ -2458,8 +2519,12 @@ function drawFitMain() {
       ctx.beginPath(); ctx.arc(X(fitCursor), Y(get(pts[fitCursor])), 3.5, 0, 7); ctx.fillStyle = color; ctx.fill();
     }
   }
-  ctx.fillStyle = "#666"; ctx.fillText(pts[0].date.slice(5).replace("-", "/"), 2, h - 2);
-  ctx.textAlign = "right"; ctx.fillText(pts[n - 1].date.slice(5).replace("-", "/"), w - 2, h - 2); ctx.textAlign = "left";
+  ctx.fillStyle = "#999"; ctx.font = "9px sans-serif"; ctx.textAlign = "center";
+  for (const f of [0, 0.25, 0.5, 0.75, 1]) {
+    const idx = Math.round(f * (n - 1));
+    ctx.fillText(pts[idx].date.slice(5).replace("-", "/"), Math.max(16, Math.min(w - 16, X(idx))), h - 2);
+  }
+  ctx.textAlign = "left";
 }
 function drawFitForm() {
   const c = $("fChForm"); if (!c || !c.clientWidth || !fitView || !fitView.pts.length) return;
@@ -2493,6 +2558,12 @@ function drawFitForm() {
     ctx.strokeStyle = "#bbb"; ctx.beginPath(); ctx.moveTo(X(fitCursor), 0); ctx.lineTo(X(fitCursor), h); ctx.stroke();
     ctx.beginPath(); ctx.arc(X(fitCursor), Y(pts[fitCursor].tsb), 3.5, 0, 7); ctx.fillStyle = "#555"; ctx.fill();
   }
+  ctx.fillStyle = "#999"; ctx.font = "9px sans-serif"; ctx.textAlign = "center";
+  for (const f of [0, 0.25, 0.5, 0.75, 1]) {
+    const idx = Math.round(f * (n - 1));
+    ctx.fillText(pts[idx].date.slice(5).replace("-", "/"), Math.max(16, Math.min(w - 16, X(idx))), h - 2);
+  }
+  ctx.textAlign = "left";
 }
 function updateFitReadout() {
   if (!fitView || fitCursor < 0 || !fitView.pts[fitCursor]) return;
@@ -2527,6 +2598,19 @@ $("fProjRow").querySelectorAll(".chip").forEach(ch => ch.onclick = () => { projW
     c.addEventListener("pointermove", e => { if (e.buttons) move(e); });
   };
   bindFit("fChMain"); bindFit("fChForm");
+  const bindTotals = (id) => {
+    const c = $(id); if (!c) return;
+    const move = (e) => {
+      if (!totalsView || !totalsView.wkKeys.length) return;
+      const r = c.getBoundingClientRect();
+      const x = (e.touches ? e.touches[0].clientX : e.clientX) - r.left;
+      const idx = Math.max(0, Math.min(totalsView.wkKeys.length - 1, Math.floor(x / r.width * totalsView.wkKeys.length)));
+      if (idx !== totalsCursor) { totalsCursor = idx; drawTotalsAll(); drawTotalsZone(); updateTotalsReadout(); }
+    };
+    c.addEventListener("pointerdown", move);
+    c.addEventListener("pointermove", e => { if (e.buttons) move(e); });
+  };
+  bindTotals("tChAll"); bindTotals("tChZone");
   const pc = $("pwCurve");
   if (pc) {
     const move = (e) => {
@@ -2552,11 +2636,13 @@ function drawLineChart(canvas, seriesList, days, opts) {
   const ctx = c.getContext("2d"); ctx.scale(dpr, dpr);
   ctx.clearRect(0, 0, w, h);
   const n = days > 0 ? Math.min(days, seriesList[0].values.length) : seriesList[0].values.length;
+  const padB = (opts.dates && opts.dates.length) ? 13 : 0;
+  const ph = h - padB;
   const sliced = seriesList.map(s => ({ color: s.color, own: !!s.ownScale, values: s.values.slice(-n) }));
   let max = 0, min = 0;
   for (const s of sliced) { if (s.own) continue; for (const v of s.values) { if (v == null) continue; if (v > max) max = v; if (v < min) min = v; } }
   max = max * 1.1 || 1; min = min * 1.1;
-  const Y = v => h - (v - min) / (max - min) * h;
+  const Y = v => ph - (v - min) / (max - min) * ph;
   // 副軸（ownScale）の目盛り範囲を先に決める
   const ownScales = sliced.map(s => {
     if (!s.own) return null;
@@ -2585,6 +2671,19 @@ function drawLineChart(canvas, seriesList, days, opts) {
     ctx.strokeStyle = "#e3e3e3"; ctx.beginPath(); ctx.moveTo(0, Y(gv)); ctx.lineTo(w, Y(gv)); ctx.stroke();
     ctx.fillStyle = "#999"; ctx.fillText(String(gv), 2, Y(gv) - 2);
   }
+  // 主軸の系列がない（ownScale単独）場合は、副軸の目盛りに合わせて横罫線を引く
+  if (!sliced.some(x => !x.own)) {
+    const sc0 = ownScales.find(x => x);
+    if (sc0) {
+      ctx.font = "10px sans-serif";
+      for (let i = 0; i <= 4; i++) {
+        const v = sc0.lo + (sc0.hi - sc0.lo) * i / 4;
+        const py = ph - (v - sc0.lo) / (sc0.hi - sc0.lo) * ph;
+        ctx.strokeStyle = "#e3e3e3"; ctx.beginPath(); ctx.moveTo(0, py); ctx.lineTo(w, py); ctx.stroke();
+        ctx.fillStyle = "#999"; ctx.fillText(String(Math.round(v * 10) / 10), 2, Math.max(9, py - 2));
+      }
+    }
+  }
   // 右軸：副軸の数字
   sliced.forEach((s, si) => {
     const sc = ownScales[si];
@@ -2593,8 +2692,8 @@ function drawLineChart(canvas, seriesList, days, opts) {
     const ticks = 4;
     for (let i = 0; i <= ticks; i++) {
       const v = sc.lo + (sc.hi - sc.lo) * i / ticks;
-      const py = h - (v - sc.lo) / (sc.hi - sc.lo) * h;
-      ctx.fillText(String(Math.round(v * 10) / 10), w - 2, Math.min(h - 2, py + 3));
+      const py = ph - (v - sc.lo) / (sc.hi - sc.lo) * ph;
+      ctx.fillText(String(Math.round(v * 10) / 10), w - 2, Math.min(ph - 2, py + 3));
     }
     ctx.fillText(s.unit || "kg", w - 2, 10);
     ctx.textAlign = "left";
@@ -2611,10 +2710,22 @@ function drawLineChart(canvas, seriesList, days, opts) {
     ctx.beginPath(); let started = false;
     s.values.forEach((v, i) => {
       if (v == null) { started = false; return; }
-      const px = n <= 1 ? 0 : i / (n - 1) * w, py = h - (v - sMin) / (sMax - sMin) * h;
+      const px = n <= 1 ? 0 : i / (n - 1) * w, py = ph - (v - sMin) / (sMax - sMin) * ph;
       started ? ctx.lineTo(px, py) : ctx.moveTo(px, py); started = true;
     });
     ctx.strokeStyle = s.color; ctx.lineWidth = 1.4; ctx.stroke();
+  }
+  // 横軸の日付ラベル
+  if (opts.dates && opts.dates.length && n > 1) {
+    const dates = opts.dates.slice(-n);
+    ctx.font = "9px sans-serif"; ctx.fillStyle = "#999"; ctx.textAlign = "center";
+    for (const f of [0, 0.25, 0.5, 0.75, 1]) {
+      const idx = Math.round(f * (n - 1));
+      if (!dates[idx]) continue;
+      const x = Math.max(16, Math.min(w - 16, f * w));
+      ctx.fillText(dates[idx].slice(5).replace("-", "/"), x, h - 2);
+    }
+    ctx.textAlign = "left";
   }
 }
 function renderHistList() {
@@ -3659,6 +3770,20 @@ if ("serviceWorker" in navigator && location.protocol.startsWith("http")) {
       fixed++;
     }
     if (fixed) { toast("FTP未設定で取り込まれた " + fixed + " 件を、現在のFTPで計算し直しました"); renderList(); if (window.renderDashboard) window.renderDashboard(); }
+  } catch (e) { /* 修復に失敗しても通常動作は続ける */ }
+})();
+(async function repairAvgCad() {
+  try {
+    const all = await dbAll();
+    let fixed = 0;
+    for (const a of all) {
+      const cad = a.series && a.series.cadence;
+      if (!cad || !cad.length) continue;
+      const vals = cad.filter(v => v != null && v > 5);
+      const avg = vals.length ? Math.round(vals.reduce((x, y) => x + y, 0) / vals.length) : null;
+      if (avg !== a.avgCad) { a.avgCad = avg; await dbPut(a); fixed++; }
+    }
+    if (fixed) { renderList(); if (window.renderDashboard) window.renderDashboard(); }
   } catch (e) { /* 修復に失敗しても通常動作は続ける */ }
 })();
 renderList();
