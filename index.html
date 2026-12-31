@@ -150,7 +150,7 @@
 </head>
 <body>
 <header>
-  <h1>🚴 RideLog</h1><span class="ver">v5.4（ホーム週まとめ展開）</span>
+  <h1>🚴 RideLog</h1><span class="ver">v5.5（CP推定：全力らしい区間）</span>
 </header>
 <nav id="tabbar">
   <button data-nav="home" class="on">🏠 ホーム</button>
@@ -996,6 +996,46 @@ function fitCpModel(pts) {
   if (!(cp >= 100 && cp <= 500) || !(wp >= 3000 && wp <= 45000) || r2 < 0.90) return null;
   return { cp: Math.round(cp), wp: Math.round(wp / 100) * 100, r2: Math.round(r2 * 1000) / 1000, points: n };
 }
+const WPRIME_FLOOR = { 180: 1.12, 240: 1.10, 300: 1.08, 360: 1.06, 480: 1.04, 600: 1.03, 720: 1.02, 900: 1.01, 1200: 1.00 };
+function bestAllOutPower(a, secs) {
+  // 「全力らしい区間」だけを拾う：前60秒が低強度（その区間の70%以下）で始まり、
+  // 後60秒で強度が落ち（75%以下）、区間内は安定して高い（半分未満のサンプルが2割以下）。
+  // さらに、その時間の全力として最低限の強度（FTP比の下限）を満たすものだけを対象にする。
+  const p = a.series && a.series.power;
+  if (!p || !p.length) return null;
+  const step = a.series.step || 1;
+  const win = Math.round(secs / step);
+  if (win < 1 || p.length < win) return null;
+  const pre = new Float64Array(p.length + 1);
+  for (let i = 0; i < p.length; i++) pre[i + 1] = pre[i] + (p[i] || 0);
+  const avg = (i0, i1) => i1 > i0 ? (pre[i1] - pre[i0]) / (i1 - i0) : null;
+  const ctxN = Math.max(1, Math.round(60 / step));
+  const floor = (WPRIME_FLOOR[secs] || 1) * getFtp();
+  let best = null;
+  for (let s0 = 0; s0 + win <= p.length; s0++) {
+    const P = avg(s0, s0 + win);
+    if (P < floor || (best != null && P <= best)) continue;
+    if (s0 > 0) { const pa = avg(Math.max(0, s0 - ctxN), s0); if (pa != null && pa > P * 0.70) continue; }
+    const e0 = s0 + win;
+    if (e0 < p.length) { const qa = avg(e0, Math.min(p.length, e0 + ctxN)); if (qa != null && qa > P * 0.75) continue; }
+    // 両端10%も強度が保たれていること（前後の回復を巻き込んだ薄い区間を除く）
+    const edge = Math.max(1, Math.floor(win / 10));
+    if (avg(s0, s0 + edge) < P * 0.85 || avg(e0 - edge, e0) < P * 0.85) continue;
+    // 区間を含む高強度ブロックが区間より一回り以上長い場合は、より長い努力の部分区間とみなして除く
+    const thr = P * 0.85, gapMax = Math.max(2, Math.round(10 / step));
+    let l = s0, gap = 0;
+    for (let i = s0 - 1; i >= 0; i--) { if ((p[i] || 0) >= thr) { l = i; gap = 0; } else if (++gap > gapMax) break; }
+    let r = e0 - 1; gap = 0;
+    for (let i = e0; i < p.length; i++) { if ((p[i] || 0) >= thr) { r = i; gap = 0; } else if (++gap > gapMax) break; }
+    if (r - l + 1 > win * 1.2) continue;
+    const stride = Math.max(1, Math.floor(win / 20));
+    let low = 0, cnt = 0;
+    for (let i = s0; i < s0 + win; i += stride) { cnt++; if ((p[i] || 0) < P * 0.5) low++; }
+    if (cnt && low / cnt > 0.2) continue;
+    best = P;
+  }
+  return best != null ? Math.round(best) : null;
+}
 async function estimateWprime() {
   const acts = await dbAll();
   // 推定に使うのは直近3カ月以内の記録だけ（2026-12-29、石田さんの指示）
@@ -1003,28 +1043,32 @@ async function estimateWprime() {
   const cutoff = fmtDate(Math.floor(cutD.getTime() / 1000));
   const withPower = acts.filter(a => a.date >= cutoff && a.series && a.series.power && a.series.power.some(v => v != null));
   const pts = [];
+  const sources = [];
   for (const t of WPRIME_DURS) {
-    let best = null;
-    for (const a of withPower) { const v = bestPowerFromSeries(a, t); if (v != null && (best == null || v > best)) best = v; }
-    if (best != null) pts.push({ t, p: best });
+    let best = null, bestDate = null;
+    for (const a of withPower) { const v = bestAllOutPower(a, t); if (v != null && (best == null || v > best)) { best = v; bestDate = a.date; } }
+    if (best != null) { pts.push({ t, p: best }); sources.push({ t: t, p: best, date: bestDate }); }
   }
   const fit = fitCpModel(pts);
   if (!fit) return null;
   fit.basedOn = withPower.length;
+  fit.method = "allout1";
+  fit.sources = sources;
   fit.windowMonths = 3;
   fit.windowFrom = cutoff;
   fit.computedAt = new Date().toISOString();
   try { localStorage.setItem("ridelog.wprimeEst", JSON.stringify(fit)); } catch (e) {}
   return fit;
 }
-function getWprimeEst() { try { const est = JSON.parse(localStorage.getItem("ridelog.wprimeEst") || "null"); return (est && est.windowMonths === 3) ? est : null; } catch (e) { return null; } }
+function getWprimeEst() { try { const est = JSON.parse(localStorage.getItem("ridelog.wprimeEst") || "null"); return (est && est.windowMonths === 3 && est.method === "allout1") ? est : null; } catch (e) { return null; } }
 function renderWprimeEst() {
   const out = $("wprimeEstOut"); if (!out) return;
   const est = getWprimeEst();
-  if (!est) { out.textContent = "直近3カ月以内のパワー実績（3〜20分のベスト）からCPモデルで推定します。推定値は自動では反映されず、「推定値を使う」を押したときだけ設定値になります（手入力優先）。"; return; }
+  if (!est) { out.textContent = "直近3カ月以内の記録から、「全力らしい区間」（前後が低強度で挟まれ、区間内が安定して高く、その時間の全力として最低限の強度がある区間）だけを拾ってCPモデルで推定します。通常のベスト平均は使わないので、点の数は少なくなります。推定値は自動では反映されず、「推定値を使う」を押したときだけ設定値になります（手入力優先）。"; return; }
   const d = new Date(est.computedAt);
-  out.innerHTML = "推定：CP " + est.cp + "W ／ W' " + (est.wp / 1000) + "kJ（当てはまり R²=" + est.r2 + "、直近3カ月（" + est.windowFrom + "以降）のパワー記録 " + est.basedOn + "件・" + est.points + "点から、" + (d.getMonth() + 1) + "/" + d.getDate() + " 計算） "
-    + "<button class='sub' id='adoptWprimeBtn'>推定値を使う（W'を " + (est.wp / 1000) + "kJ に設定）</button>";
+  out.innerHTML = "推定：CP " + est.cp + "W ／ W' " + (est.wp / 1000) + "kJ（当てはまり R²=" + est.r2 + "、直近3カ月（" + est.windowFrom + "以降）のパワー記録 " + est.basedOn + "件から拾った全力らしい区間 " + est.points + "点、" + (d.getMonth() + 1) + "/" + d.getDate() + " 計算） "
+    + "<button class='sub' id='adoptWprimeBtn'>推定値を使う（W'を " + (est.wp / 1000) + "kJ に設定）</button>"
+    + (est.sources ? "<div class='meta' style='margin-top:4px'>使った点：" + est.sources.map(x => (x.t / 60) + "分 " + x.p + "W（" + (x.date || "").slice(5).replace("-", "/") + "）").join("、") + "</div>" : "");
   $("adoptWprimeBtn").onclick = () => {
     localStorage.setItem("ridelog.wprime", est.wp);
     if ($("wprime")) $("wprime").value = est.wp / 1000;
@@ -1037,7 +1081,7 @@ if ($("estWprimeBtn")) {
   $("estWprimeBtn").onclick = async () => {
     const out = $("wprimeEstOut"); if (out) out.textContent = "推定を計算しています…（記録が多いと少し時間がかかります）";
     const fit = await estimateWprime();
-    if (!fit) { if (out) out.textContent = "推定できませんでした（3〜20分のパワー実績が足りないか、当てはまりが弱いため）。設定値は変更していません。"; return; }
+    if (!fit) { if (out) out.textContent = "推定できませんでした（全力らしい区間が4点未満か、当てはまりが弱いため）。テスト（MMPテスト・20分走など）を実施すると点が揃います。設定値は変更していません。"; return; }
     renderWprimeEst();
     toast("W'の推定ができました： " + (fit.wp / 1000) + "kJ（CP " + fit.cp + "W）");
   };
