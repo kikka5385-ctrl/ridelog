@@ -93,6 +93,7 @@
 .feed-date { font-weight:700; margin:16px 0 6px; color:var(--ink); }
 .feed-week { margin:20px 0 4px; padding:7px 10px; background:var(--card2, #eef3e6); border:1px solid var(--line); border-radius:8px; font-size:12.5px; line-height:1.55; }
 .feed-week b { font-size:13px; }
+.feed-wk-detail { border:1px solid var(--line); border-radius:8px; padding:10px 12px; margin:2px 0 8px; background:#fff; }
 /* 週サマリー帯（スペース「トレーニングレビュー」上部の再現） */
 .wtabs { display:flex; flex-wrap:wrap; gap:5px; margin-top:10px; }
 .wtab { border:1px solid var(--line); background:#fff; border-radius:7px; padding:4px 10px; font-size:12.5px; cursor:pointer; color:#555; }
@@ -149,7 +150,7 @@
 </head>
 <body>
 <header>
-  <h1>🚴 RideLog</h1><span class="ver">v5.3（Totals全体ビュー）</span>
+  <h1>🚴 RideLog</h1><span class="ver">v5.4（ホーム週まとめ展開）</span>
 </header>
 <nav id="tabbar">
   <button data-nav="home" class="on">🏠 ホーム</button>
@@ -1551,7 +1552,7 @@ function feedDateLabel(ds, todayStr) {
 function renderFeed() {
   const ctx = window._feedCtx;
   if (!ctx) return;
-  const { acts, rmap, planByDate, todayStr } = ctx;
+  const { acts, rmap, planByDate, todayStr, plans } = ctx;
   const sorted = acts.slice().sort((a, b) => b.start - a.start);
   const shown = sorted.slice(0, window._feedLimit);
   // 週ごとの集計（表示分だけでなく、その週の全アクティビティで集計する）
@@ -1584,7 +1585,17 @@ function renderFeed() {
       fit = " ｜ 週末時点 CTL " + fEnd.ctl.toFixed(1) + "／ATL " + fEnd.atl.toFixed(1) + "／TSB " + (fEnd.tsb >= 0 ? "+" : "") + fEnd.tsb.toFixed(1)
         + (dCtl != null ? "（CTL 前週比 " + (dCtl >= 0 ? "+" : "") + dCtl.toFixed(1) + "）" : "");
     }
-    return "<div class='feed-week'><b>" + lbl + "</b> ｜ 活動時間 " + fmtDur(g.sec) + " ｜ TSS " + Math.round(g.tss) + fit + " ｜ 消費 " + g.kcal.toLocaleString() + " kcal</div>";
+    const openWeeks = window._feedOpenWeeks || (window._feedOpenWeeks = new Set());
+    const isOpen = openWeeks.has(wk);
+    let detail = "";
+    if (isOpen) {
+      const dCtl = (fEnd && fPrev) ? Math.round((fEnd.ctl - fPrev.ctl) * 10) / 10 : null;
+      const wkActs = acts.filter(a => mondayOf(a.date) === wk);
+      const wkPlans = (plans || []).filter(p => p.date >= wk && p.date <= sunStr);
+      detail = scopeSummaryHtml({ acts: wkActs, plans: wkPlans, fitPoint: fEnd, ramp: dCtl, endDate: sunStr < todayStr ? sunStr : todayStr, extraStats: "" });
+    }
+    return "<div class='feed-week' data-wk='" + wk + "' style='cursor:pointer'><b>" + lbl + "</b> ｜ 活動時間 " + fmtDur(g.sec) + " ｜ TSS " + Math.round(g.tss) + fit + " ｜ 消費 " + g.kcal.toLocaleString() + " kcal <span class='meta'>" + (isOpen ? "▾ 閉じる" : "▸ 週のまとめ") + "</span></div>"
+      + "<div class='feed-wk-detail" + (isOpen ? "" : " hidden") + "'>" + detail + "</div>";
   };
   let html = "", lastDate = null, lastWeek = null;
   for (const x of shown) {
@@ -1631,6 +1642,11 @@ function renderFeed() {
   const byId = {}; acts.forEach(a => byId[a.id] = a);
   $("feedWrap").querySelectorAll("[data-feedcv]").forEach(cv => { const a = byId[cv.dataset.feedcv]; if (a) drawFeedProfile(cv, a); });
   $("feedWrap").querySelectorAll("[data-actid]").forEach(el => el.onclick = () => showDetail(el.dataset.actid));
+  $("feedWrap").querySelectorAll(".feed-week").forEach(el => el.onclick = () => {
+    const set = window._feedOpenWeeks || (window._feedOpenWeeks = new Set());
+    set.has(el.dataset.wk) ? set.delete(el.dataset.wk) : set.add(el.dataset.wk);
+    renderFeed();
+  });
   const more = $("feedMore");
   if (more) more.onclick = () => { window._feedLimit += 20; renderFeed(); };
 }
@@ -1725,7 +1741,7 @@ window.renderDashboard = async function () {
     + " ・ あと " + remain + " 日（" + wkStart + " 〜 " + wkEnd + "）</div>";
   // フィード
   const planByDate = {}; plans.forEach(p => planByDate[p.date] = p.title);
-  window._feedCtx = { acts: acts, rmap: rmapD, planByDate: planByDate, todayStr: todayStr };
+  window._feedCtx = { acts: acts, rmap: rmapD, planByDate: planByDate, todayStr: todayStr, plans: plans };
   renderFeed();
 };
 
