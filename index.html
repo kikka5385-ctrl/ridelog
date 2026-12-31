@@ -120,6 +120,16 @@
 .feed-cmt { margin-top:6px; color:var(--mut); font-size:.88em; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .verdict-badge { display:inline-block; padding:1px 8px; border-radius:9px; color:#fff; font-size:.78em; font-weight:700; vertical-align:middle; }
 .feed-cv { width:100%; height:74px; display:block; margin-top:8px; }
+.zonecols { display:grid; grid-template-columns:1fr; gap:14px; margin-top:12px; }
+  @media (min-width: 900px) { .zonecols { grid-template-columns:1fr 1fr 1fr; } }
+.sum-band { display:flex; flex-wrap:wrap; gap:4px 16px; font-size:13px; color:var(--mut); }
+  .sum-band b { color:var(--ink); font-size:16px; }
+  .segbar { display:flex; height:10px; border-radius:3px; overflow:hidden; background:#eee; }
+  .segbar span { display:block; height:100%; }
+  .protos { display:grid; grid-template-columns:repeat(auto-fit, minmax(100px, 1fr)); gap:8px; margin-top:6px; }
+  .proto { font-size:11px; color:var(--mut); padding:4px; border-radius:6px; }
+  .proto.on { outline:2px solid var(--green); color:var(--ink); font-weight:700; }
+  .proto .segbar { height:7px; margin-top:3px; }
 .tcharts { display:grid; grid-template-columns:1fr; gap:10px; margin-top:10px; }
   @media (min-width: 900px) { .tcharts { grid-template-columns:1fr 1fr; } }
 .wocards { display:grid; grid-template-columns:1fr; gap:10px; margin-top:10px; }
@@ -139,7 +149,7 @@
 </head>
 <body>
 <header>
-  <h1>🚴 RideLog</h1><span class="ver">v5.1（横軸ラベル・Totals統合・ケイデンス）</span>
+  <h1>🚴 RideLog</h1><span class="ver">v5.3（Totals全体ビュー）</span>
 </header>
 <nav id="tabbar">
   <button data-nav="home" class="on">🏠 ホーム</button>
@@ -335,12 +345,7 @@
 
   <div class="card" id="secTotals">
     <h2>Totals</h2>
-    <div class="grid" id="tCards"></div>
-    <div class="row" id="tUnitRow" style="margin-top:8px">
-      <span class="chip" data-tu="total">合計</span>
-      <span class="chip" data-tu="week">週平均</span>
-      <span class="chip" data-tu="day">日平均</span>
-    </div>
+    <div id="tSummary"></div>
     <div class="meta" style="margin-top:10px">週ごとの推移（4項目を1つのグラフにまとめています。各項目の高さは、その項目の期間内最大の週を100%とした相対表示です。タップでその週の実数が出ます）</div>
     <canvas id="tChAll" height="150" style="width:100%"></canvas>
     <div class="row" style="gap:12px">
@@ -2193,7 +2198,7 @@ window.renderAnalysis = async function () {
   const today = fmtDate(Math.floor(Date.now() / 1000));
   if (!all.length) {
     $("fBig").innerHTML = "<span class='meta'>記録を取り込むと分析が出ます。</span>";
-    $("tCards").innerHTML = ""; $("tWeekly").innerHTML = ""; $("pwTable").innerHTML = ""; $("pwModel").innerHTML = "";
+    $("tSummary").innerHTML = ""; $("tWeekly").innerHTML = ""; $("pwTable").innerHTML = ""; $("pwModel").innerHTML = "";
     return;
   }
   const plans = await dbPlansAll();
@@ -2391,29 +2396,171 @@ function updateTotalsReadout() {
   const b = totalsView.bucket[k];
   $("tAllReadout").textContent = k.slice(5).replace("-", "/") + "の週：" + TOTALS_METRICS.map(m => m.label + " " + m.fmt(b[m.key])).join(" ／ ");
 }
+function ssSecsOf(a) {
+  const cache = window._ssCache || (window._ssCache = {});
+  if (a.id in cache) return cache[a.id];
+  let out = 0;
+  const p = a.series && a.series.power, ftp = a.ftpUsed || getFtp();
+  if (p && ftp) {
+    const lo = ftp * 0.84, hi = ftp * 0.97, step = a.series.step || 1;
+    for (const v of p) if (v != null && v >= lo && v <= hi) out += step;
+  }
+  cache[a.id] = out;
+  return out;
+}
+const DIST_PROTOS = [["Polarized", [80, 5, 15]], ["Pyramidal", [72, 23, 5]], ["Threshold", [55, 40, 5]], ["HIIT", [45, 15, 40]], ["Base", [95, 4, 1]], ["Unique", [34, 33, 33]]];
+const DIST_COLORS = ["#43a047", "#fb8c00", "#d81b60"];
+function classifyDist(L, M, H) {
+  if (L + M + H <= 0) return null;
+  const pi = (M > 0 && H > 0) ? Math.round(Math.log10((L / M) * H) * 100) / 100 : null;
+  let name = "Unique";
+  if (L >= 60 && H >= M && pi != null && pi >= 2) name = "Polarized";
+  else if (H >= 25) name = "HIIT";
+  else if (M >= 40) name = "Threshold";
+  else if (H < 5) name = "Base";
+  else if (L > M && M > H) name = "Pyramidal";
+  return { name: name, pi: pi };
+}
+function scopeSummaryHtml(o) {
+  let dur = 0, dist = 0, elev = 0, load = 0, kcal = 0, ss = 0;
+  const zones = [0, 0, 0, 0, 0, 0, 0];
+  for (const a of o.acts) {
+    dur += a.durSec || 0; dist += a.distM || 0; elev += elevGainOf(a) || 0; load += a.tss || 0; kcal += kcalOf(a) || 0; ss += ssSecsOf(a);
+    if (a.zones) for (let z = 0; z < 7; z++) zones[z] += a.zones[z] || 0;
+  }
+  let pDur = 0, pLoad = 0;
+  for (const p of o.plans) { const t = planTotals(p.steps || [], getFtp()); pDur += t.dur || 0; pLoad += t.tss || 0; }
+  const fp = o.fitPoint;
+  const band = [["Total", fmtDur(dur)], ["kcal", kcal], ["Load", Math.round(load)], ["標高", elev + "m"],
+    ["Fitness", fp ? Math.round(fp.ctl) : "-"], ["Fatigue", fp ? Math.round(fp.atl) : "-"], ["Form", fp ? Math.round(fp.tsb) : "-"], ["Ramp", o.ramp != null ? o.ramp : "-"]]
+    .map(([k, v]) => "<span>" + k + " <b>" + v + "</b></span>").join("");
+  const planBar = (label, act, plan, fmt) => {
+    if (!plan) return "<div class='bar-row'><span class='nm'>" + label + "</span><span>" + fmt(act) + "</span></div>";
+    const pct = Math.min(100, Math.round(act / plan * 100));
+    return "<div class='bar-row'><span class='nm'>" + label + "</span><span class='bar-track'><span class='bar-fill' style='display:block;width:" + pct + "%'></span></span><span>" + fmt(act) + " / " + fmt(plan) + " ・ " + pct + "%</span></div>";
+  };
+  let html = "<div class='sum-band'>" + band + (o.extraStats || "") + "</div>";
+  html += "<div style='margin-top:8px'>"
+    + planBar("Time", dur, pDur, v => fmtDur(Math.round(v)))
+    + "<div class='bar-row'><span class='nm'>Dist</span><span>" + (Math.round(dist / 100) / 10) + " km</span></div>"
+    + planBar("Load", load, pLoad, v => String(Math.round(v)))
+    + "</div>";
+  const zTot = zones.reduce((x, y) => x + y, 0);
+  if (zTot > 0) {
+    html += "<div class='meta' style='margin:10px 0 2px'>Time in zones</div>";
+    const zrow = (label, secs, color) => {
+      const pct = Math.round(secs / zTot * 1000) / 10;
+      return "<div class='bar-row'><span class='nm'>" + label + "</span><span class='bar-track'><span class='bar-fill' style='display:block;width:" + pct + "%;background:" + color + "'></span></span><span>" + fmtDur(secs) + " ・ " + pct + "%</span></div>";
+    };
+    html += zones.map((secs, z) => zrow("Z" + (z + 1), secs, FEED_ZONE_COLORS[z])).join("");
+    html += zrow("SS", ss, "#ff9800");
+    const L = (zones[0] + zones[1]) / zTot * 100, M = (zones[2] + zones[3]) / zTot * 100, H = zones.slice(4).reduce((x, y) => x + y, 0) / zTot * 100;
+    const cls = classifyDist(L, M, H);
+    const seg = (v, ci) => "<span style='width:" + v + "%;background:" + DIST_COLORS[ci] + "'></span>";
+    html += "<div class='meta' style='margin-top:10px'>分布の分類（目安）：<b>" + cls.name + "</b>" + (cls.pi != null ? " ・ Polarization Index " + cls.pi : "") + "</div>";
+    html += "<div class='segbar'>" + seg(L, 0) + seg(M, 1) + seg(H, 2) + "</div>";
+    html += "<div class='meta'>Z1+2 " + (Math.round(L * 10) / 10) + "% ／ Z3+4 " + (Math.round(M * 10) / 10) + "% ／ Z5+ " + (Math.round(H * 10) / 10) + "%</div>";
+    html += "<div class='protos'>" + DIST_PROTOS.map(([nm, pr]) => "<div class='proto" + (nm === cls.name ? " on" : "") + "'>" + nm + "<div class='segbar'>" + seg(pr[0], 0) + seg(pr[1], 1) + seg(pr[2], 2) + "</div></div>").join("") + "</div>";
+  }
+  const w = weightAt(o.endDate), ftp = ftpAt(o.endDate);
+  html += "<div class='meta' style='margin-top:8px'>Weight " + (w != null ? w + "kg" : "-") + " ／ FTP " + ftp + "W ／ " + (w ? (Math.round(ftp / w * 100) / 100) + " W/kg" : "-") + "（" + o.endDate + " 時点）</div>";
+  return html;
+}
+function hrZonesOf(a) {
+  const cache = window._hrzCache || (window._hrzCache = {});
+  if (a.id in cache) return cache[a.id];
+  const out = [0, 0, 0, 0, 0, 0, 0];
+  const hr = a.series && a.series.hr;
+  if (hr && hr.length) {
+    const lthr = Math.round(getMaxHr() * 0.9);
+    const bounds = [0.81, 0.90, 0.94, 1.005, 1.07, 1.12];
+    const step = a.series.step || 1;
+    for (const v of hr) {
+      if (v == null || v <= 0) continue;
+      const r = v / lthr;
+      let z = 0; while (z < 6 && r >= bounds[z]) z++;
+      out[z] += step;
+    }
+  }
+  cache[a.id] = out;
+  return out;
+}
+function coastingSecsOf(a) {
+  const cache = window._coastCache || (window._coastCache = {});
+  if (a.id in cache) return cache[a.id];
+  let out = 0;
+  const sr = a.series;
+  if (sr && sr.speed) {
+    const step = sr.step || 1;
+    for (let i = 0; i < sr.speed.length; i++) {
+      const sp = sr.speed[i];
+      if (sp == null || sp < 1) continue;
+      const cd = sr.cadence ? sr.cadence[i] : null;
+      const pw = sr.power ? sr.power[i] : null;
+      if ((cd != null && cd <= 5) || (cd == null && pw === 0)) out += step;
+    }
+  }
+  cache[a.id] = out;
+  return out;
+}
+function zoneColumnHtml(title, zones, ss) {
+  const tot = zones.reduce((x, y) => x + y, 0);
+  const row = (label, secs, color) => {
+    const pct = tot ? Math.round(secs / tot * 1000) / 10 : 0;
+    return "<div class='bar-row'><span class='nm' style='width:28px'>" + label + "</span><span class='bar-track'><span class='bar-fill' style='display:block;width:" + pct + "%;background:" + color + "'></span></span><span>" + fmtDur(secs) + " ・ " + pct + "%</span></div>";
+  };
+  let html = "<div><h3 style='margin:0 0 4px;font-size:13px'>" + title + "</h3>";
+  if (!tot) html += "<div class='meta'>データなし</div>";
+  else {
+    html += zones.map((secs, z) => row("Z" + (z + 1), secs, FEED_ZONE_COLORS[z])).join("");
+    if (ss != null) html += row("SS", ss, "#ff9800");
+  }
+  return html + "</div>";
+}
+function totalsSummaryHtml(acts, range) {
+  let dur = 0, dist = 0, elev = 0, load = 0, kcal = 0, coast = 0;
+  const daySet = {};
+  const pz = [0, 0, 0, 0, 0, 0, 0], hz = [0, 0, 0, 0, 0, 0, 0], cz = [0, 0, 0, 0, 0, 0, 0];
+  let ssP = 0, ssC = 0;
+  for (const a of acts) {
+    daySet[a.date] = 1;
+    dur += a.durSec || 0; dist += a.distM || 0; elev += elevGainOf(a) || 0; load += a.tss || 0; kcal += kcalOf(a) || 0; coast += coastingSecsOf(a);
+    const p = a.zones || [0, 0, 0, 0, 0, 0, 0];
+    const h = hrZonesOf(a);
+    const useP = p.reduce((x, y) => x + y, 0) > 0;
+    for (let z = 0; z < 7; z++) { pz[z] += p[z] || 0; hz[z] += h[z]; cz[z] += useP ? (p[z] || 0) : h[z]; }
+    const ss = ssSecsOf(a);
+    ssP += ss; if (useP) ssC += ss;
+  }
+  let weeks = 0; for (let d = mondayOf(range.from); d <= range.to; d = aAddDays(d, 7)) weeks++;
+  const band = [["回数", acts.length], ["週数", weeks], ["期間", rangeDays(range) + "日"], ["実施日数", Object.keys(daySet).length + "日"],
+    ["距離", (Math.round(dist / 100) / 10) + "km"], ["時間", fmtDur(dur)], ["Coasting", fmtDur(coast)], ["標高", elev + "m"],
+    ["Load", Math.round(load)], ["kcal", kcal], ["Work", kcal + " kJ"]]
+    .map(([k, v]) => "<span>" + k + " <b>" + v + "</b></span>").join("");
+  let html = "<div class='sum-band'>" + band + "</div>";
+  html += "<div class='zonecols'>"
+    + zoneColumnHtml("Combined Zones", cz, ssC)
+    + zoneColumnHtml("Power Zones", pz, ssP)
+    + zoneColumnHtml("Heart Rate Zones", hz, null)
+    + "</div>";
+  html += "<div class='meta'>Combined はアクティビティごとにパワー優先（なければ心拍）で集計しています。心拍ゾーンは最大心拍の90%を閾値心拍とみなした境界（Coggan式）です。SS はパワーが FTP の84〜97% の滞在時間です。</div>";
+  const zTot = cz.reduce((x, y) => x + y, 0);
+  if (zTot > 0) {
+    const L = (cz[0] + cz[1]) / zTot * 100, M = (cz[2] + cz[3]) / zTot * 100, H = cz.slice(4).reduce((x, y) => x + y, 0) / zTot * 100;
+    const cls = classifyDist(L, M, H);
+    const seg = (v, ci) => "<span style='width:" + v + "%;background:" + DIST_COLORS[ci] + "'></span>";
+    html += "<div class='meta' style='margin-top:10px'>分布の分類（Combined基準・目安）：<b>" + cls.name + "</b>" + (cls.pi != null ? " ・ Polarization Index " + cls.pi : "") + "</div>";
+    html += "<div class='segbar'>" + seg(L, 0) + seg(M, 1) + seg(H, 2) + "</div>";
+    html += "<div class='meta'>Z1+2 " + (Math.round(L * 10) / 10) + "% ／ Z3+4 " + (Math.round(M * 10) / 10) + "% ／ Z5+ " + (Math.round(H * 10) / 10) + "%</div>";
+    html += "<div class='protos'>" + DIST_PROTOS.map(([nm, pr]) => "<div class='proto" + (nm === cls.name ? " on" : "") + "'>" + nm + "<div class='segbar'>" + seg(pr[0], 0) + seg(pr[1], 1) + seg(pr[2], 2) + "</div></div>").join("") + "</div>";
+  }
+  return html;
+}
 function renderTotalsSec(all, range, fit, plans) {
   const acts = all.filter(a => a.date >= range.from && a.date <= range.to);
-  const days = rangeDays(range);
-  const div = totalsUnit === "week" ? days / 7 : totalsUnit === "day" ? days : 1;
-  const daySet = {}; let dur = 0, dist = 0, elev = 0, load = 0, kcal = 0;
-  const ifs = [];
-  for (const a of acts) {
-    daySet[a.date] = 1; dur += a.durSec || 0; dist += a.distM || 0;
-    elev += elevGainOf(a) || 0; load += a.tss || 0; kcal += kcalOf(a) || 0;
-    const v = ifOf(a); if (v != null) ifs.push(v);
-  }
-  const avgIf = ifs.length ? Math.round(ifs.reduce((x, y) => x + y, 0) / ifs.length * 100) / 100 : null;
-  const stats = [
-    ["実施日数", Object.keys(daySet).length + "日"],
-    ["時間", fmtDur(Math.round(dur / div))],
-    ["距離", (Math.round(dist / 1000 / div * 10) / 10) + "km"],
-    ["獲得標高", Math.round(elev / div) + "m"],
-    ["負荷", Math.round(load / div)],
-    ["消費カロリー", Math.round(kcal / div) + "kcal"],
-    ["平均IF", avgIf != null ? avgIf : "-"]
-  ];
-  $("tCards").innerHTML = stats.map(([k, v]) => "<div class='stat'><div class='k'>" + k + "</div><div class='v'>" + v + "</div></div>").join("")
-    + (totalsUnit !== "total" ? "<div class='meta' style='grid-column:1/-1'>実施日数と平均IFは単位切替の対象外です。期間は " + days + "日間。</div>" : "");
+  const todayS = fmtDate(Math.floor(Date.now() / 1000));
+  const fitMap = {}; fit.pts.forEach(p => { if (!p.proj) fitMap[p.date] = p; });
+  $("tSummary").innerHTML = totalsSummaryHtml(acts, range);
   // 週ごとの推移（統合グラフ＋ゾーン別滞在時間）
   const wkKeys = [];
   for (let d = mondayOf(range.from); d <= range.to; d = aAddDays(d, 7)) wkKeys.push(d);
@@ -2432,7 +2579,6 @@ function renderTotalsSec(all, range, fit, plans) {
   for (const k of wkKeys) for (let z = 0; z < 7; z++) { zTot[z] += bucket[k].zones[z]; zSum += bucket[k].zones[z]; }
   $("tZoneLegend").innerHTML = zSum ? "期間合計：" + [0, 1, 2, 3, 4, 5, 6].map(z => "<span style='color:" + FEED_ZONE_COLORS[z] + "'>■</span> Z" + (z + 1) + " " + (Math.round(zTot[z] / 360) / 10) + "h（" + Math.round(zTot[z] / zSum * 100) + "%）").join(" ／ ") : "";
   // 週次サマリ（展開式）
-  const fitMap = {}; fit.pts.forEach(p => { if (!p.proj) fitMap[p.date] = p; });
   const wkActs = {};
   for (const a of acts) { const k = mondayOf(a.date); (wkActs[k] = wkActs[k] || []).push(a); }
   const planByDate = {}; plans.forEach(p => planByDate[p.date] = p.title);
@@ -2443,13 +2589,13 @@ function renderTotalsSec(all, range, fit, plans) {
     for (const a of items) { d2 += a.durSec || 0; di += a.distM || 0; lo += a.tss || 0; kc2 += kcalOf(a) || 0; el += elevGainOf(a) || 0; const v = ifOf(a); if (v != null) ifs2.push(v); }
     const sun = aAddDays(k, 6);
     let wkEnd = null; for (let i = 0; i < 7; i++) { const p = fitMap[aAddDays(k, i)]; if (p) wkEnd = p; }
-    const avg2 = ifs2.length ? Math.round(ifs2.reduce((x, y) => x + y, 0) / ifs2.length * 100) / 100 : null;
-    const inner = [["時間", fmtDur(d2)], ["距離", (Math.round(di / 100) / 10) + "km"], ["獲得標高", el + "m"], ["負荷", Math.round(lo)], ["消費カロリー", kc2 + "kcal"], ["平均IF", avg2 != null ? avg2 : "-"],
-      ["週末CTL", wkEnd ? Math.round(wkEnd.ctl) : "-"], ["週末ATL", wkEnd ? Math.round(wkEnd.atl) : "-"], ["週末TSB", wkEnd ? Math.round(wkEnd.tsb) : "-"]]
-      .map(([kk, vv]) => "<div class='stat'><div class='k'>" + kk + "</div><div class='v' style='font-size:15px'>" + vv + "</div></div>").join("");
+    let prevEnd = null; for (let i = 0; i < 7; i++) { const p = fitMap[aAddDays(k, i - 7)]; if (p) prevEnd = p; }
+    const wkRamp = (wkEnd && prevEnd) ? Math.round((wkEnd.ctl - prevEnd.ctl) * 10) / 10 : null;
+    const wkPlans = plans.filter(p => p.date >= k && p.date <= sun);
+    const inner = scopeSummaryHtml({ acts: items, plans: wkPlans, fitPoint: wkEnd, ramp: wkRamp, endDate: sun < todayS ? sun : todayS, extraStats: "" });
     const detail = items.map(x => "<div data-actid='" + x.id + "' style='padding:5px 2px; border-bottom:1px dotted var(--line); cursor:pointer'><b>" + escapeHtml(actDisplayName(x, planByDate[x.date])) + "</b> <span class='meta'>" + x.date + " / " + fmtDur(x.durSec) + " / NP " + (x.np != null ? x.np + "W" : "-") + " / TSS " + (x.tss != null ? Math.round(x.tss) : "-") + "</span></div>").join("");
     return "<tr class='wkRow' data-wk='" + k + "' style='cursor:pointer'><td>" + k.slice(5).replace("-", "/") + " ▸</td><td>" + fmtDur(d2) + "</td><td>" + (Math.round(di / 100) / 10) + "km</td><td>" + Math.round(lo) + "</td><td>" + kc2 + "</td></tr>"
-      + "<tr class='wkDetail hidden' data-wkd='" + k + "'><td colspan='5' style='text-align:left'><div class='grid'>" + inner + "</div><div style='margin-top:6px'>" + detail + "</div></td></tr>";
+      + "<tr class='wkDetail hidden' data-wkd='" + k + "'><td colspan='5' style='text-align:left'>" + inner + "<div style='margin-top:6px'>" + detail + "</div></td></tr>";
   }).join("") + "</table><div class='meta'>週の行を押すと、その週の内訳とアクティビティが展開します。</div>" : "<div class='meta'>この期間に記録がありません。</div>";
   $("tWeekly").querySelectorAll(".wkRow").forEach(tr => tr.onclick = () => {
     const det = $("tWeekly").querySelector("[data-wkd='" + tr.dataset.wk + "']");
@@ -2582,7 +2728,6 @@ $("pwCmpRow").querySelectorAll(".chip").forEach(ch => ch.onclick = () => {
   else { pwCmpAll = !pwCmpAll; localStorage.setItem("ridelog.pwCmpAll", pwCmpAll ? "1" : "0"); }
   window.renderAnalysis();
 });
-$("tUnitRow").querySelectorAll(".chip").forEach(ch => ch.onclick = () => { totalsUnit = ch.dataset.tu; localStorage.setItem("ridelog.totalsUnit", totalsUnit); window.renderAnalysis(); });
 $("fProjRow").querySelectorAll(".chip").forEach(ch => ch.onclick = () => { projWeeks = Number(ch.dataset.pj); localStorage.setItem("ridelog.projWeeks", String(projWeeks)); window.renderAnalysis(); });
 (function () {
   const bindFit = (id) => {
