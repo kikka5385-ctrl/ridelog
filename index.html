@@ -150,7 +150,7 @@
 </head>
 <body>
 <header>
-  <h1>🚴 RideLog</h1><span class="ver">v5.8（全グラフにカーソル値ラベル）</span>
+  <h1>🚴 RideLog</h1><span class="ver">v5.9（ホバー表示とFitness図の連動）</span>
 </header>
 <nav id="tabbar">
   <button data-nav="home" class="on">🏠 ホーム</button>
@@ -2763,12 +2763,20 @@ function renderFitnessSec(fit, range, today) {
   const fVals = pts.map(p => ftpAt(p.date));
   const kVals = pts.map((p, i) => wVals[i] ? Math.round(fVals[i] / wVals[i] * 100) / 100 : null);
   const dateOpts = { dates: pts.map(p => p.date) };
+  window._lcState = window._lcState || {};
+  window._lcShared = window._lcShared || { cursor: null };
+  if (window._lcShared.cursor == null || window._lcShared.cursor >= wVals.length) window._lcShared.cursor = fitCursor;
+  const lcDraw = (id) => {
+    const st = window._lcState[id]; if (!st || !st.seriesList) return;
+    const c = $(id); if (!c) return;
+    drawLineChart(c, st.seriesList, 0, { dates: st.dates, cursor: window._lcShared.cursor, cursorFmt: st.fmt });
+  };
+  window._lcDrawAll = () => { for (const oid of ["fChWeight", "fChFtp", "fChWkg"]) lcDraw(oid); };
   const lcCursor = (id, seriesList, fmt) => {
     const c = $(id); if (!c) return;
-    window._lcState = window._lcState || {};
-    const st = window._lcState[id] || (window._lcState[id] = { cursor: null });
+    const st = window._lcState[id] || (window._lcState[id] = {});
     st.seriesList = seriesList; st.dates = dateOpts.dates; st.fmt = fmt;
-    drawLineChart(c, seriesList, 0, { dates: st.dates, cursor: st.cursor, cursorFmt: fmt });
+    lcDraw(id);
     if (!c.dataset.lcBound) {
       c.dataset.lcBound = "1"; c.style.touchAction = "pan-y";
       const move = e => {
@@ -2776,7 +2784,11 @@ function renderFitnessSec(fit, range, today) {
         const r = c.getBoundingClientRect();
         const n2 = s2.seriesList[0].values.length;
         const idx = Math.max(0, Math.min(n2 - 1, Math.round((e.clientX - r.left) / Math.max(1, r.width) * (n2 - 1))));
-        if (s2.cursor !== idx) { s2.cursor = idx; drawLineChart(c, s2.seriesList, 0, { dates: s2.dates, cursor: idx, cursorFmt: s2.fmt }); }
+        if (window._lcShared.cursor !== idx) {
+          window._lcShared.cursor = idx;
+          window._lcDrawAll();
+          if (fitView && idx < fitView.pts.length && fitCursor !== idx) { fitCursor = idx; drawFitMain(); drawFitForm(); updateFitReadout(); }
+        }
       };
       c.onpointermove = move; c.onpointerdown = move;
     }
@@ -2895,10 +2907,10 @@ $("fProjRow").querySelectorAll(".chip").forEach(ch => ch.onclick = () => { projW
       const r = c.getBoundingClientRect();
       const x = (e.touches ? e.touches[0].clientX : e.clientX) - r.left;
       const idx = Math.max(0, Math.min(fitView.pts.length - 1, Math.round(x / r.width * (fitView.pts.length - 1))));
-      if (idx !== fitCursor) { fitCursor = idx; drawFitMain(); drawFitForm(); updateFitReadout(); }
+      if (idx !== fitCursor) { fitCursor = idx; drawFitMain(); drawFitForm(); updateFitReadout(); if (window._lcShared) { window._lcShared.cursor = idx; if (window._lcDrawAll) window._lcDrawAll(); } }
     };
     c.addEventListener("pointerdown", move);
-    c.addEventListener("pointermove", e => { if (e.buttons) move(e); });
+    c.addEventListener("pointermove", move);
   };
   bindFit("fChMain"); bindFit("fChForm");
   const bindTotals = (id) => {
@@ -2911,7 +2923,7 @@ $("fProjRow").querySelectorAll(".chip").forEach(ch => ch.onclick = () => { projW
       if (idx !== totalsCursor) { totalsCursor = idx; drawTotalsAll(); drawTotalsZone(); updateTotalsReadout(); }
     };
     c.addEventListener("pointerdown", move);
-    c.addEventListener("pointermove", e => { if (e.buttons) move(e); });
+    c.addEventListener("pointermove", move);
   };
   bindTotals("tChAll"); bindTotals("tChZone");
   const pc = $("pwCurve");
@@ -2927,7 +2939,7 @@ $("fProjRow").querySelectorAll(".chip").forEach(ch => ch.onclick = () => { projW
       if (bestS !== pwCursorSecs) { pwCursorSecs = bestS; drawPwCurve(); updatePwReadout(); }
     };
     pc.addEventListener("pointerdown", move);
-    pc.addEventListener("pointermove", e => { if (e.buttons) move(e); });
+    pc.addEventListener("pointermove", move);
   }
 })();
 function drawLineChart(canvas, seriesList, days, opts) {
