@@ -150,7 +150,7 @@
 </head>
 <body>
 <header>
-  <h1>🚴 RideLog</h1><span class="ver">v5.6（グラフ上の値表示・ブロック自動補正）</span>
+  <h1>🚴 RideLog</h1><span class="ver">v5.7（ブロック補正の探索幅を修正）</span>
 </header>
 <nav id="tabbar">
   <button data-nav="home" class="on">🏠 ホーム</button>
@@ -1141,12 +1141,18 @@ function computeBlocks(a, plan) {
     const expected = bounds[k] + steps[k].sec;
     let found = expected, wasFixed = false;
     if (expected >= dur) { bounds.push(dur); corrected.push(false); continue; }
-    const tA = tgtEnd(steps[k]), tB = tgtStart(steps[k + 1]);
-    if (smooth && tA != null && tB != null && Math.abs(tA - tB) >= 15) {
-      const winSec = Math.min(300, Math.max(45, 0.65 * Math.min(steps[k].sec, steps[k + 1].sec)));
+    const tA0 = tgtEnd(steps[k]), tB0 = tgtStart(steps[k + 1]);
+    if (smooth && tA0 != null && tB0 != null && Math.abs(tA0 - tB0) >= 15) {
+      // 探索幅は「そのステップ自体の長さ」基準にする。短い次のステップに合わせると、
+      // 長いレストを短縮した分（例：5分→3分で-120秒）を窓が捉えきれない。
+      const winSec = Math.min(360, Math.max(60, 0.75 * steps[k].sec));
       const sideSec = Math.min(45, Math.max(12, 0.3 * Math.min(steps[k].sec, steps[k + 1].sec)));
       const side = Math.max(2, Math.round(sideSec / dt));
-      const lo = Math.max(bounds[k] + dt, expected - winSec), hi = Math.min(dur, expected + winSec);
+      // ランプ（from→to）のステップは、境界の前後区間の平均と比べるため、
+      // 目標値も「その区間の中央時点の値」に合わせる（開始値・終了値のまま比べると境界が前にずれる）
+      const tA = steps[k].watts != null ? steps[k].watts : steps[k].from + (steps[k].to - steps[k].from) * Math.max(0, (steps[k].sec - sideSec / 2) / steps[k].sec);
+      const tB = steps[k + 1].watts != null ? steps[k + 1].watts : steps[k + 1].from + (steps[k + 1].to - steps[k + 1].from) * Math.min(1, (sideSec / 2) / steps[k + 1].sec);
+      const lo = Math.max(bounds[k] + dt, Math.ceil((expected - winSec) / dt) * dt), hi = Math.min(dur, expected + winSec);
       const sideAvg = (i0, i1) => { let sm = 0, cn = 0; for (let i = Math.max(0, i0); i < Math.min(smooth.length, i1); i++) { sm += smooth[i]; cn++; } return cn >= 2 ? sm / cn : null; };
       let bestCost = null;
       for (let tSec = lo; tSec <= hi; tSec += dt) {
