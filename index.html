@@ -150,7 +150,7 @@
 </head>
 <body>
 <header>
-  <h1>🚴 RideLog</h1><span class="ver">v5.9（ホバー表示とFitness図の連動）</span>
+  <h1>🚴 RideLog</h1><span class="ver">v5.10（Fitnessラベルの重なり回避）</span>
 </header>
 <nav id="tabbar">
   <button data-nav="home" class="on">🏠 ホーム</button>
@@ -1333,20 +1333,33 @@ function stackPointer(a, e, canvas) {
   $("chartTip").textContent = parts.join(" / ");
   drawStackCharts(a, idx);
 }
-function chartValueLabel(ctx, px, py, text, color, plotL, plotR, plotT, below) {
-  // カーソル位置の数値を、点のそばにラベルで出す（端では内側に寄せる）
+function chartValueLabel(ctx, px, py, text, color, plotL, plotR, plotT, below, placed) {
+  // カーソル位置の数値を、点のそばにラベルで出す（端では内側に寄せる）。
+  // placed（既に置いたラベルの矩形リスト）を渡すと、重ならない配置
+  // （上／下 × 右／左の順に試す）を探し、どうしても重なる場合は描かない。
+  // 呼び出し側が優先順位の高いラベルから順に呼ぶことで、優先順位を実現する。
   ctx.font = "bold 11px sans-serif";
   const tw = ctx.measureText(text).width;
-  let lx = px + 9; if (lx + tw + 8 > plotR) lx = px - tw - 17;
-  if (lx < plotL + 2) lx = plotL + 2;
-  let ly = below ? py + 20 : py - 10;
-  if (!below && ly - 9 < plotT + 2) ly = py + 20;
-  ctx.beginPath();
-  if (ctx.roundRect) ctx.roundRect(lx - 4, ly - 9, tw + 8, 15, 4); else ctx.rect(lx - 4, ly - 9, tw + 8, 15);
-  ctx.fillStyle = "rgba(255,255,255,.92)"; ctx.fill();
-  ctx.strokeStyle = color; ctx.lineWidth = 1; ctx.stroke();
-  ctx.fillStyle = "#222"; ctx.textAlign = "left";
-  ctx.fillText(text, lx, ly + 2);
+  const verts = below ? ["below", "above"] : ["above", "below"];
+  for (const v of verts) {
+    for (const hz of ["right", "left"]) {
+      let lx = hz === "right" ? px + 9 : px - tw - 17;
+      lx = Math.max(plotL + 2, Math.min(lx, plotR - tw - 8));
+      const ly = v === "above" ? py - 10 : py + 20;
+      const box = { x0: lx - 4, y0: ly - 9, x1: lx + tw + 4, y1: ly + 6 };
+      if (v === "above" && box.y0 < plotT + 1) continue;
+      if (placed && placed.some(b => box.x0 < b.x1 && box.x1 > b.x0 && box.y0 < b.y1 && box.y1 > b.y0)) continue;
+      ctx.beginPath();
+      if (ctx.roundRect) ctx.roundRect(lx - 4, ly - 9, tw + 8, 15, 4); else ctx.rect(lx - 4, ly - 9, tw + 8, 15);
+      ctx.fillStyle = "rgba(255,255,255,.92)"; ctx.fill();
+      ctx.strokeStyle = color; ctx.lineWidth = 1; ctx.stroke();
+      ctx.fillStyle = "#222"; ctx.textAlign = "left";
+      ctx.fillText(text, lx, ly + 2);
+      if (placed) placed.push(box);
+      return true;
+    }
+  }
+  return false;
 }
 function drawStackCharts(a, hiIdx) {
   const ms = window._stackMetrics || [];
@@ -2831,8 +2844,9 @@ function drawFitMain() {
     for (const [get, color] of [[p => p.ctl, "#3c6e1f"], [p => p.atl, "#c62828"]]) {
       ctx.beginPath(); ctx.arc(X(fitCursor), Y(get(pts[fitCursor])), 3.5, 0, 7); ctx.fillStyle = color; ctx.fill();
     }
-    chartValueLabel(ctx, X(fitCursor), Y(pts[fitCursor].ctl), "CTL " + Math.round(pts[fitCursor].ctl), "#3c6e1f", 0, w, 0);
-    chartValueLabel(ctx, X(fitCursor), Y(pts[fitCursor].atl), "ATL " + Math.round(pts[fitCursor].atl), "#c62828", 0, w, 0, true);
+    const placedFit = [];
+    chartValueLabel(ctx, X(fitCursor), Y(pts[fitCursor].ctl), "CTL " + Math.round(pts[fitCursor].ctl), "#3c6e1f", 0, w, 0, false, placedFit);
+    chartValueLabel(ctx, X(fitCursor), Y(pts[fitCursor].atl), "ATL " + Math.round(pts[fitCursor].atl), "#c62828", 0, w, 0, true, placedFit);
   }
   ctx.fillStyle = "#999"; ctx.font = "9px sans-serif"; ctx.textAlign = "center";
   for (const f of [0, 0.25, 0.5, 0.75, 1]) {
