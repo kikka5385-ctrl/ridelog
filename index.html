@@ -150,7 +150,7 @@
 </head>
 <body>
 <header>
-  <h1>🚴 RideLog</h1><span class="ver">v5.11（心拍ゾーン分布を追加）</span>
+  <h1>🚴 RideLog</h1><span class="ver">v5.12（閾値心拍を設定可能に・心拍ゾーンをintervals.icu準拠に）</span>
 </header>
 <nav id="tabbar">
   <button data-nav="home" class="on">🏠 ホーム</button>
@@ -445,8 +445,9 @@
     </div>
     <div class="row" style="margin-top:8px">
       <label>最大心拍（bpm） <input type="number" id="maxHr" min="100" max="230" step="1" style="width:80px"></label>
+      <label>閾値心拍（bpm） <input type="number" id="lthr" min="80" max="230" step="1" style="width:80px"></label>
       <label>W'（kJ） <input type="number" id="wprime" min="5" max="40" step="0.5" style="width:80px"></label>
-      <span class="meta">最大心拍は心拍の％表示に、W'は詳細画面のW'bal（CP＝その記録のFTP、初期値20kJ）に使います。「保存」でFTPと一緒に保存されます。</span>
+      <span class="meta">最大心拍は心拍の％表示に、閾値心拍は心拍ゾーン（Z1〜Z7）の計算に、W'は詳細画面のW'bal（CP＝その記録のFTP、初期値20kJ）に使います。「保存」でFTPと一緒に保存されます。閾値心拍を変えると、心拍ゾーンの集計は表示し直したときに新しい値で計算されます。</span>
     </div>
     <div class="row" style="margin-top:8px">
       <button class="sub" id="estWprimeBtn">W'を推定する</button>
@@ -542,8 +543,9 @@ function fmtDateTime(ts) { const d = new Date(ts * 1000); return fmtDate(ts) + "
 function getFtp() { return Number(localStorage.getItem("ridelog.ftp")) || 243; }
 $("ftp").value = getFtp();
 if ($("maxHr")) $("maxHr").value = Number(localStorage.getItem("ridelog.maxHr")) || 192;
+if ($("lthr")) $("lthr").value = Number(localStorage.getItem("ridelog.lthr")) || Math.round((Number(localStorage.getItem("ridelog.maxHr")) || 192) * 0.9);
 if ($("wprime")) $("wprime").value = (Number(localStorage.getItem("ridelog.wprime")) || 20000) / 1000;
-$("saveFtp").onclick = () => { const v = Number($("ftp").value); if (v >= 50 && v <= 600) { localStorage.setItem("ridelog.ftp", v); const mh = Number($("maxHr") && $("maxHr").value); if (mh >= 100 && mh <= 230) localStorage.setItem("ridelog.maxHr", mh); const wp = Number($("wprime") && $("wprime").value); if (wp >= 5 && wp <= 40) localStorage.setItem("ridelog.wprime", Math.round(wp * 1000)); markSyncDirty(); toast("FTPを " + v + "W に設定しました"); } };
+$("saveFtp").onclick = () => { const v = Number($("ftp").value); if (v >= 50 && v <= 600) { localStorage.setItem("ridelog.ftp", v); const mh = Number($("maxHr") && $("maxHr").value); if (mh >= 100 && mh <= 230) localStorage.setItem("ridelog.maxHr", mh); const lt = Number($("lthr") && $("lthr").value); if (lt >= 80 && lt <= 230) localStorage.setItem("ridelog.lthr", lt); const wp = Number($("wprime") && $("wprime").value); if (wp >= 5 && wp <= 40) localStorage.setItem("ridelog.wprime", Math.round(wp * 1000)); window._hrzCache = {}; markSyncDirty(); toast("FTPを " + v + "W に設定しました"); } };
 
 /* ================= FITパーサー（検証済み：ベースタイプは下位5ビットで読む） ================= */
 const BASE_SIZE = { 0:1, 1:1, 2:1, 3:2, 4:2, 5:4, 6:4, 7:1, 8:4, 9:8, 10:1, 11:2, 12:4, 13:1, 14:8, 15:8, 16:8 };
@@ -981,6 +983,7 @@ const RPE_GUIDE = [
   [10, "最大努力（これ以上は出せない）"]
 ];
 function getMaxHr() { return Number(localStorage.getItem("ridelog.maxHr")) || 192; }
+function getLthr() { return Number(localStorage.getItem("ridelog.lthr")) || Math.round(getMaxHr() * 0.9); }
 function getWprime() { return Number(localStorage.getItem("ridelog.wprime")) || 20000; }
 /* --- W'の自動推定（2パラメータCPモデル：仕事量 ＝ CP×時間 ＋ W' を線形回帰） ---
    採用は手動のみ（推奨仕様、2026-12-29石田さんの決定）：推定値は表示するだけで、設定値は「推定値を使う」を押したときだけ変わる。手入力が常に優先。 */
@@ -1240,9 +1243,9 @@ async function showDetail(id) {
   const hzTotal = hzArr.reduce((s, x) => s + x, 0);
   dzHtml += "<div class='meta' style='margin:12px 0 2px'>心拍（" + hrZoneRangeText() + "）</div>";
   if (hzTotal > 0) {
-    dzHtml += ZONE_NAMES.map((n, i) => {
+    dzHtml += HR_ZONE_NAMES.map((n, i) => {
       const pct = Math.round((hzArr[i] || 0) / hzTotal * 1000) / 10;
-      return "<div class='bar-row'><span class='nm'>" + n + "</span><span class='bar-track'><span class='bar-fill' style='display:block;width:" + pct + "%;background:" + FEED_ZONE_COLORS[i] + "'></span></span><span>" + fmtDur(hzArr[i] || 0) + " ・ " + pct + "%</span></div>";
+      return "<div class='bar-row'><span class='nm' style='width:150px'>" + n + "</span><span class='bar-track'><span class='bar-fill' style='display:block;width:" + pct + "%;background:" + FEED_ZONE_COLORS[i] + "'></span></span><span>" + fmtDur(hzArr[i] || 0) + " ・ " + pct + "%</span></div>";
     }).join("");
   } else {
     dzHtml += "<div class='meta'>心拍データがありません</div>";
@@ -2655,16 +2658,26 @@ function scopeSummaryHtml(o) {
   html += "<div class='meta' style='margin-top:8px'>Weight " + (w != null ? w + "kg" : "-") + " ／ FTP " + ftp + "W ／ " + (w ? (Math.round(ftp / w * 100) / 100) + " W/kg" : "-") + "（" + o.endDate + " 時点）</div>";
   return html;
 }
-const HR_ZONE_BOUNDS = [0.81, 0.90, 0.94, 1.005, 1.07, 1.12]; // 閾値心拍（最大心拍の90%）比のCoggan式境界
-function hrLthr() { return Math.round(getMaxHr() * 0.9); }
+// 心拍ゾーンは intervals.icu の設定に準拠：閾値心拍に対する％（四捨五入）で判定する
+// Z1 Recovery 〜78% ／ Z2 Aerobic 79〜87% ／ Z3 Tempo 88〜93% ／ Z4 SubThreshold 94〜99% ／
+// Z5 SuperThreshold 100〜102% ／ Z6 Aerobic Capacity 103〜105% ／ Z7 Anaerobic 106%〜
+const HR_ZONE_PCTS = [78, 87, 93, 99, 102, 105]; // Z1〜Z6 の上限％
+const HR_ZONE_NAMES = ["Z1 Recovery", "Z2 Aerobic", "Z3 Tempo", "Z4 SubThreshold", "Z5 SuperThreshold", "Z6 Aerobic Capacity", "Z7 Anaerobic"];
+function hrLthr() { return getLthr(); }
+function hrZoneIdx(v, lthr) {
+  const pct = Math.round(v / lthr * 100);
+  let z = 0; while (z < 6 && pct > HR_ZONE_PCTS[z]) z++;
+  return z;
+}
 function hrZoneRangeText() {
   const lthr = hrLthr();
-  const cuts = HR_ZONE_BOUNDS.map(b => Math.ceil(b * lthr)); // この値から次のゾーンに入る
+  const los = [null];
+  for (let z = 1; z < 7; z++) los.push(Math.ceil((HR_ZONE_PCTS[z - 1] + 1 - 0.5) / 100 * lthr)); // その％に入る最小の心拍
   const parts = [];
   for (let z = 0; z < 7; z++) {
-    const lo = z === 0 ? null : cuts[z - 1];
-    const hi = z === 6 ? null : cuts[z] - 1;
-    parts.push("Z" + (z + 1) + " " + (lo == null ? "〜" + hi : hi == null ? lo + "〜" : lo + "〜" + hi) + "bpm");
+    const lo = los[z];
+    const hi = z === 6 ? getMaxHr() : los[z + 1] - 1;
+    parts.push("Z" + (z + 1) + " " + (lo == null ? "〜" + hi : lo + "〜" + hi) + "bpm");
   }
   return "閾値心拍 " + lthr + "bpm基準：" + parts.join(" ／ ");
 }
@@ -2678,9 +2691,7 @@ function hrZonesOf(a) {
     const step = a.series.step || 1;
     for (const v of hr) {
       if (v == null || v <= 0) continue;
-      const r = v / lthr;
-      let z = 0; while (z < 6 && r >= HR_ZONE_BOUNDS[z]) z++;
-      out[z] += step;
+      out[hrZoneIdx(v, lthr)] += step;
     }
   }
   cache[a.id] = out;
@@ -2744,7 +2755,7 @@ function totalsSummaryHtml(acts, range) {
     + zoneColumnHtml("Power Zones", pz, ssP)
     + zoneColumnHtml("Heart Rate Zones", hz, null)
     + "</div>";
-  html += "<div class='meta'>Combined はアクティビティごとにパワー優先（なければ心拍）で集計しています。心拍ゾーンは最大心拍の90%を閾値心拍とみなした境界（Coggan式）です。SS はパワーが FTP の84〜97% の滞在時間です。<br>" + hrZoneRangeText() + "</div>";
+  html += "<div class='meta'>Combined はアクティビティごとにパワー優先（なければ心拍）で集計しています。心拍ゾーンは閾値心拍に対する％で判定します（Z1 〜78% ／ Z2 79〜87% ／ Z3 88〜93% ／ Z4 94〜99% ／ Z5 100〜102% ／ Z6 103〜105% ／ Z7 106%〜、intervals.icu の設定に準拠）。SS はパワーが FTP の84〜97% の滞在時間です。<br>" + hrZoneRangeText() + "</div>";
   const zTot = cz.reduce((x, y) => x + y, 0);
   if (zTot > 0) {
     const L = (cz[0] + cz[1]) / zTot * 100, M = (cz[2] + cz[3]) / zTot * 100, H = cz.slice(4).reduce((x, y) => x + y, 0) / zTot * 100;
