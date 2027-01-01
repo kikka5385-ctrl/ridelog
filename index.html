@@ -150,7 +150,7 @@
 </head>
 <body>
 <header>
-  <h1>🚴 RideLog</h1><span class="ver">v5.13（心拍の推定補助・詳細に心拍の累積時間グラフ）</span>
+  <h1>🚴 RideLog</h1><span class="ver">v5.14（累積時間グラフのラベルに時間も表示）</span>
 </header>
 <nav id="tabbar">
   <button data-nav="home" class="on">🏠 ホーム</button>
@@ -1779,7 +1779,7 @@ function drawHrCum(a) {
     const py = yOf(secs);
     ctx.beginPath(); ctx.arc(px, py, 4, 0, Math.PI * 2);
     ctx.fillStyle = "#c2185b"; ctx.fill(); ctx.strokeStyle = "#fff"; ctx.lineWidth = 1.4; ctx.stroke();
-    chartValueLabel(ctx, px, py, hi + " bpm", "#c2185b", LP, LP + pw, TP);
+    chartValueLabel(ctx, px, py, hi + " bpm・" + fmtDur(secs), "#c2185b", LP, LP + pw, TP);
   }
   if (tip) tip.textContent = "▶ " + hi + " bpm（最大心拍比 " + hrPct(hi) + "%）以上で " + fmtDur(secs) + " 過ごしました。グラフに触れる／マウスを合わせると心拍を動かして読めます（離しても数値は残ります）。ゾーン帯は現在の閾値心拍 " + hrLthr() + "bpm基準です。";
 }
