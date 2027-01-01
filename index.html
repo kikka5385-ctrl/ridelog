@@ -150,7 +150,7 @@
 </head>
 <body>
 <header>
-  <h1>🚴 RideLog</h1><span class="ver">v5.10（Fitnessラベルの重なり回避）</span>
+  <h1>🚴 RideLog</h1><span class="ver">v5.11（心拍ゾーン分布を追加）</span>
 </header>
 <nav id="tabbar">
   <button data-nav="home" class="on">🏠 ホーム</button>
@@ -357,7 +357,11 @@
     </div>
     <div class="meta" id="tAllReadout"></div>
     <div class="meta" style="margin-top:10px">ゾーン別滞在時間（週ごと）</div>
-    <canvas id="tChZone" height="130" style="width:100%"></canvas>
+    <div class="row" id="tZoneModeRow" style="margin-top:4px">
+      <span class="chip" data-tzm="power">パワー</span>
+      <span class="chip" data-tzm="hr">心拍</span>
+    </div>
+    <canvas id="tChZone" height="130" style="width:100%; margin-top:6px"></canvas>
     <div class="meta" id="tZoneLegend"></div>
     <h2 style="margin-top:14px">週次サマリ</h2>
     <div id="tWeekly"></div>
@@ -1228,10 +1232,22 @@ async function showDetail(id) {
   // 縦並びタイムライン
   buildStackCharts(a);
   const zTotal = (a.zones || []).reduce((s, x) => s + x, 0) || 1;
-  $("dZones").innerHTML = ZONE_NAMES.map((n, i) => {
+  let dzHtml = "<div class='meta' style='margin:2px 0'>パワー</div>" + ZONE_NAMES.map((n, i) => {
     const pct = Math.round((a.zones[i] || 0) / zTotal * 1000) / 10;
     return "<div class='bar-row'><span class='nm'>" + n + "</span><span class='bar-track'><span class='bar-fill' style='display:block;width:" + pct + "%'></span></span><span>" + fmtDur(a.zones[i] || 0) + " ・ " + pct + "%</span></div>";
   }).join("");
+  const hzArr = hrZonesOf(a);
+  const hzTotal = hzArr.reduce((s, x) => s + x, 0);
+  dzHtml += "<div class='meta' style='margin:12px 0 2px'>心拍（" + hrZoneRangeText() + "）</div>";
+  if (hzTotal > 0) {
+    dzHtml += ZONE_NAMES.map((n, i) => {
+      const pct = Math.round((hzArr[i] || 0) / hzTotal * 1000) / 10;
+      return "<div class='bar-row'><span class='nm'>" + n + "</span><span class='bar-track'><span class='bar-fill' style='display:block;width:" + pct + "%;background:" + FEED_ZONE_COLORS[i] + "'></span></span><span>" + fmtDur(hzArr[i] || 0) + " ・ " + pct + "%</span></div>";
+    }).join("");
+  } else {
+    dzHtml += "<div class='meta'>心拍データがありません</div>";
+  }
+  $("dZones").innerHTML = dzHtml;
   // ワークアウトのブロック別（その日に計画が登録されている場合だけ）
   const plans = await dbPlansAll();
   const plan = plans.find(p => p.date === a.date);
@@ -2284,6 +2300,7 @@ let pwUnit = localStorage.getItem("ridelog.pwUnit") || "w";
 let pwCmpPrev = localStorage.getItem("ridelog.pwCmpPrev") !== "0";
 let pwCmpAll = localStorage.getItem("ridelog.pwCmpAll") !== "0";
 let totalsUnit = localStorage.getItem("ridelog.totalsUnit") || "total";
+let totalsZoneMode = localStorage.getItem("ridelog.totalsZoneMode") || "power";
 let projWeeks = Number(localStorage.getItem("ridelog.projWeeks") || 1);
 const PW_DURS = [[5, "5秒"], [15, "15秒"], [30, "30秒"], [60, "1分"], [120, "2分"], [180, "3分"], [300, "5分"], [600, "10分"], [900, "15分"], [1200, "20分"], [1800, "30分"], [2700, "45分"], [3600, "60分"], [5400, "90分"]];
 const pwBestCache = {};
@@ -2338,6 +2355,7 @@ window.renderAnalysis = async function () {
   syncChips("pwPeriodRow", "pwp", pwPeriod);
   syncChips("pwUnitRow", "pwu", pwUnit);
   syncChips("tUnitRow", "tu", totalsUnit);
+  syncChips("tZoneModeRow", "tzm", totalsZoneMode);
   syncChips("fProjRow", "pj", projWeeks);
   $("pwCmpRow").querySelectorAll(".chip").forEach(ch => ch.classList.toggle("on", ch.dataset.pwc === "prev" ? pwCmpPrev : pwCmpAll));
   const all = await dbAll();
@@ -2520,14 +2538,15 @@ function drawTotalsZone() {
   const ctx = c.getContext("2d"); ctx.scale(dpr, dpr);
   const wkKeys = totalsView.wkKeys, bucket = totalsView.bucket;
   const n = wkKeys.length; if (!n) return;
+  const zkey = totalsZoneMode === "hr" ? "hrZones" : "zones";
   let maxT = 0;
-  for (const k of wkKeys) { const t = bucket[k].zones.reduce((x, y) => x + y, 0); if (t > maxT) maxT = t; }
-  if (!maxT) { ctx.fillStyle = "#999"; ctx.font = "12px sans-serif"; ctx.fillText("ゾーン情報のある記録がありません", 8, 20); return; }
+  for (const k of wkKeys) { const t = bucket[k][zkey].reduce((x, y) => x + y, 0); if (t > maxT) maxT = t; }
+  if (!maxT) { ctx.fillStyle = "#999"; ctx.font = "12px sans-serif"; ctx.fillText(totalsZoneMode === "hr" ? "心拍ゾーン情報のある記録がありません" : "ゾーン情報のある記録がありません", 8, 20); return; }
   const gw = w / n, base = h - 14, top = 8;
   wkKeys.forEach((k, i) => {
     let y = base;
     for (let z = 0; z < 7; z++) {
-      const bh = bucket[k].zones[z] / maxT * (base - top);
+      const bh = bucket[k][zkey][z] / maxT * (base - top);
       if (bh <= 0) continue;
       ctx.fillStyle = FEED_ZONE_COLORS[z];
       ctx.fillRect(i * gw + gw * 0.15, y - bh, gw * 0.7, bh);
@@ -2539,6 +2558,13 @@ function drawTotalsZone() {
   const every = Math.max(1, Math.ceil(n / 6));
   wkKeys.forEach((k, i) => { if (i % every === 0 || i === n - 1) ctx.fillText(k.slice(5).replace("-", "/"), Math.max(16, Math.min(w - 16, i * gw + gw / 2)), h - 2); });
   ctx.textAlign = "left";
+}
+function updateTotalsZoneLegend() {
+  const el = $("tZoneLegend"); if (!el || !totalsView) return;
+  const zkey = totalsZoneMode === "hr" ? "hrZones" : "zones";
+  const zTot = [0, 0, 0, 0, 0, 0, 0]; let zSum = 0;
+  for (const k of totalsView.wkKeys) for (let z = 0; z < 7; z++) { zTot[z] += totalsView.bucket[k][zkey][z]; zSum += totalsView.bucket[k][zkey][z]; }
+  el.innerHTML = zSum ? (totalsZoneMode === "hr" ? "心拍 期間合計：" : "パワー 期間合計：") + [0, 1, 2, 3, 4, 5, 6].map(z => "<span style='color:" + FEED_ZONE_COLORS[z] + "'>■</span> Z" + (z + 1) + " " + (Math.round(zTot[z] / 360) / 10) + "h（" + Math.round(zTot[z] / zSum * 100) + "%）").join(" ／ ") + (totalsZoneMode === "hr" ? "<br>" + hrZoneRangeText() : "") : "";
 }
 function updateTotalsReadout() {
   if (!totalsView || totalsCursor < 0 || !totalsView.wkKeys[totalsCursor]) return;
@@ -2574,9 +2600,12 @@ function classifyDist(L, M, H) {
 function scopeSummaryHtml(o) {
   let dur = 0, dist = 0, elev = 0, load = 0, kcal = 0, ss = 0;
   const zones = [0, 0, 0, 0, 0, 0, 0];
+  const hzScope = [0, 0, 0, 0, 0, 0, 0];
   for (const a of o.acts) {
     dur += a.durSec || 0; dist += a.distM || 0; elev += elevGainOf(a) || 0; load += a.tss || 0; kcal += kcalOf(a) || 0; ss += ssSecsOf(a);
     if (a.zones) for (let z = 0; z < 7; z++) zones[z] += a.zones[z] || 0;
+    const h = hrZonesOf(a);
+    for (let z = 0; z < 7; z++) hzScope[z] += h[z] || 0;
   }
   let pDur = 0, pLoad = 0;
   for (const p of o.plans) { const t = planTotals(p.steps || [], getFtp()); pDur += t.dur || 0; pLoad += t.tss || 0; }
@@ -2612,9 +2641,32 @@ function scopeSummaryHtml(o) {
     html += "<div class='meta'>Z1+2 " + (Math.round(L * 10) / 10) + "% ／ Z3+4 " + (Math.round(M * 10) / 10) + "% ／ Z5+ " + (Math.round(H * 10) / 10) + "%</div>";
     html += "<div class='protos'>" + DIST_PROTOS.map(([nm, pr]) => "<div class='proto" + (nm === cls.name ? " on" : "") + "'>" + nm + "<div class='segbar'>" + seg(pr[0], 0) + seg(pr[1], 1) + seg(pr[2], 2) + "</div></div>").join("") + "</div>";
   }
+  const hzTotScope = hzScope.reduce((x, y) => x + y, 0);
+  if (hzTotScope > 0) {
+    html += "<div class='meta' style='margin:10px 0 2px'>Time in zones（心拍）</div>";
+    html += "<div class='meta' style='margin-bottom:2px'>" + hrZoneRangeText() + "</div>";
+    const hzrow = (label, secs, color) => {
+      const pct = Math.round(secs / hzTotScope * 1000) / 10;
+      return "<div class='bar-row'><span class='nm'>" + label + "</span><span class='bar-track'><span class='bar-fill' style='display:block;width:" + pct + "%;background:" + color + "'></span></span><span>" + fmtDur(secs) + " ・ " + pct + "%</span></div>";
+    };
+    html += hzScope.map((secs, z) => hzrow("Z" + (z + 1), secs, FEED_ZONE_COLORS[z])).join("");
+  }
   const w = weightAt(o.endDate), ftp = ftpAt(o.endDate);
   html += "<div class='meta' style='margin-top:8px'>Weight " + (w != null ? w + "kg" : "-") + " ／ FTP " + ftp + "W ／ " + (w ? (Math.round(ftp / w * 100) / 100) + " W/kg" : "-") + "（" + o.endDate + " 時点）</div>";
   return html;
+}
+const HR_ZONE_BOUNDS = [0.81, 0.90, 0.94, 1.005, 1.07, 1.12]; // 閾値心拍（最大心拍の90%）比のCoggan式境界
+function hrLthr() { return Math.round(getMaxHr() * 0.9); }
+function hrZoneRangeText() {
+  const lthr = hrLthr();
+  const cuts = HR_ZONE_BOUNDS.map(b => Math.ceil(b * lthr)); // この値から次のゾーンに入る
+  const parts = [];
+  for (let z = 0; z < 7; z++) {
+    const lo = z === 0 ? null : cuts[z - 1];
+    const hi = z === 6 ? null : cuts[z] - 1;
+    parts.push("Z" + (z + 1) + " " + (lo == null ? "〜" + hi : hi == null ? lo + "〜" : lo + "〜" + hi) + "bpm");
+  }
+  return "閾値心拍 " + lthr + "bpm基準：" + parts.join(" ／ ");
 }
 function hrZonesOf(a) {
   const cache = window._hrzCache || (window._hrzCache = {});
@@ -2622,13 +2674,12 @@ function hrZonesOf(a) {
   const out = [0, 0, 0, 0, 0, 0, 0];
   const hr = a.series && a.series.hr;
   if (hr && hr.length) {
-    const lthr = Math.round(getMaxHr() * 0.9);
-    const bounds = [0.81, 0.90, 0.94, 1.005, 1.07, 1.12];
+    const lthr = hrLthr();
     const step = a.series.step || 1;
     for (const v of hr) {
       if (v == null || v <= 0) continue;
       const r = v / lthr;
-      let z = 0; while (z < 6 && r >= bounds[z]) z++;
+      let z = 0; while (z < 6 && r >= HR_ZONE_BOUNDS[z]) z++;
       out[z] += step;
     }
   }
@@ -2693,7 +2744,7 @@ function totalsSummaryHtml(acts, range) {
     + zoneColumnHtml("Power Zones", pz, ssP)
     + zoneColumnHtml("Heart Rate Zones", hz, null)
     + "</div>";
-  html += "<div class='meta'>Combined はアクティビティごとにパワー優先（なければ心拍）で集計しています。心拍ゾーンは最大心拍の90%を閾値心拍とみなした境界（Coggan式）です。SS はパワーが FTP の84〜97% の滞在時間です。</div>";
+  html += "<div class='meta'>Combined はアクティビティごとにパワー優先（なければ心拍）で集計しています。心拍ゾーンは最大心拍の90%を閾値心拍とみなした境界（Coggan式）です。SS はパワーが FTP の84〜97% の滞在時間です。<br>" + hrZoneRangeText() + "</div>";
   const zTot = cz.reduce((x, y) => x + y, 0);
   if (zTot > 0) {
     const L = (cz[0] + cz[1]) / zTot * 100, M = (cz[2] + cz[3]) / zTot * 100, H = cz.slice(4).reduce((x, y) => x + y, 0) / zTot * 100;
@@ -2715,19 +2766,19 @@ function renderTotalsSec(all, range, fit, plans) {
   const wkKeys = [];
   for (let d = mondayOf(range.from); d <= range.to; d = aAddDays(d, 7)) wkKeys.push(d);
   const bucket = {};
-  wkKeys.forEach(k => bucket[k] = { dur: 0, dist: 0, load: 0, kcal: 0, zones: [0, 0, 0, 0, 0, 0, 0] });
+  wkKeys.forEach(k => bucket[k] = { dur: 0, dist: 0, load: 0, kcal: 0, zones: [0, 0, 0, 0, 0, 0, 0], hrZones: [0, 0, 0, 0, 0, 0, 0] });
   for (const a of acts) {
     const k = mondayOf(a.date); if (!bucket[k]) continue;
     const b = bucket[k];
     b.dur += a.durSec || 0; b.dist += a.distM || 0; b.load += a.tss || 0; b.kcal += kcalOf(a) || 0;
     if (a.zones) for (let z = 0; z < 7; z++) b.zones[z] += a.zones[z] || 0;
+    const hz = hrZonesOf(a);
+    for (let z = 0; z < 7; z++) b.hrZones[z] += hz[z] || 0;
   }
   totalsView = { wkKeys: wkKeys, bucket: bucket };
   if (totalsCursor < 0 || totalsCursor >= wkKeys.length) totalsCursor = wkKeys.length - 1;
   drawTotalsAll(); drawTotalsZone(); updateTotalsReadout();
-  const zTot = [0, 0, 0, 0, 0, 0, 0]; let zSum = 0;
-  for (const k of wkKeys) for (let z = 0; z < 7; z++) { zTot[z] += bucket[k].zones[z]; zSum += bucket[k].zones[z]; }
-  $("tZoneLegend").innerHTML = zSum ? "期間合計：" + [0, 1, 2, 3, 4, 5, 6].map(z => "<span style='color:" + FEED_ZONE_COLORS[z] + "'>■</span> Z" + (z + 1) + " " + (Math.round(zTot[z] / 360) / 10) + "h（" + Math.round(zTot[z] / zSum * 100) + "%）").join(" ／ ") : "";
+  updateTotalsZoneLegend();
   // 週次サマリ（展開式）
   const wkActs = {};
   for (const a of acts) { const k = mondayOf(a.date); (wkActs[k] = wkActs[k] || []).push(a); }
@@ -2913,6 +2964,7 @@ $("pwCmpRow").querySelectorAll(".chip").forEach(ch => ch.onclick = () => {
   window.renderAnalysis();
 });
 $("fProjRow").querySelectorAll(".chip").forEach(ch => ch.onclick = () => { projWeeks = Number(ch.dataset.pj); localStorage.setItem("ridelog.projWeeks", String(projWeeks)); window.renderAnalysis(); });
+$("tZoneModeRow").querySelectorAll(".chip").forEach(ch => ch.onclick = () => { totalsZoneMode = ch.dataset.tzm; localStorage.setItem("ridelog.totalsZoneMode", totalsZoneMode); syncChips("tZoneModeRow", "tzm", totalsZoneMode); drawTotalsZone(); updateTotalsZoneLegend(); });
 (function () {
   const bindFit = (id) => {
     const c = $(id); if (!c) return;
