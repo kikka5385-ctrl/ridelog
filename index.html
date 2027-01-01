@@ -150,7 +150,7 @@
 </head>
 <body>
 <header>
-  <h1>🚴 RideLog</h1><span class="ver">v5.5（CP推定：全力らしい区間）</span>
+  <h1>🚴 RideLog</h1><span class="ver">v5.6（グラフ上の値表示・ブロック自動補正）</span>
 </header>
 <nav id="tabbar">
   <button data-nav="home" class="on">🏠 ホーム</button>
@@ -1113,17 +1113,64 @@ function computeWbal(a) {
 function computeBlocks(a, plan) {
   if (!plan || !(plan.steps || []).length || !a.series) return null;
   const s = a.series, dt = s.step || 1;
+  const dur = a.durSec || (s.power ? s.power.length * dt : 0);
   const avgIn = (arr, t0, t1, minV) => {
+    if (!arr) return null;
     const vals = [];
     for (let i = 0; i < arr.length; i++) { const t = i * dt; if (t >= t0 && t < t1 && arr[i] != null && (minV == null || arr[i] >= minV)) vals.push(arr[i]); }
     return vals.length ? Math.round(vals.reduce((x, y) => x + y, 0) / vals.length) : null;
   };
-  let t = 0;
-  return plan.steps.map((st, i) => {
-    const t0 = t; t += st.sec;
-    const covered = Math.max(0, Math.min(st.sec, (a.durSec || 0) - t0));
+  const steps = plan.steps;
+  // ---- ブロック境界の自動補正 ----
+  // 計画どおりの累積時刻で切ると、途中でレストを短縮／延長した場合に後ろのブロックが
+  // すべてずれる。そこで各境界について「前のステップの目標に近い区間」から
+  // 「次のステップの目標に近い区間」へ切り替わる時刻を、平滑化した実績パワーから探す。
+  const tgtStart = st => st.watts != null ? st.watts : (st.from != null ? st.from : null);
+  const tgtEnd = st => st.watts != null ? st.watts : (st.to != null ? st.to : null);
+  const bounds = [0];
+  const corrected = [false];
+  let smooth = null;
+  if (s.power && s.power.some(v => v != null)) {
+    const n = s.power.length, half = Math.max(1, Math.round(2.5 / dt));
+    const pre = new Float64Array(n + 1);
+    for (let i = 0; i < n; i++) pre[i + 1] = pre[i] + (s.power[i] || 0);
+    smooth = new Float64Array(n);
+    for (let i = 0; i < n; i++) { const i0 = Math.max(0, i - half), i1 = Math.min(n, i + half + 1); smooth[i] = (pre[i1] - pre[i0]) / (i1 - i0); }
+  }
+  for (let k = 0; k < steps.length - 1; k++) {
+    const expected = bounds[k] + steps[k].sec;
+    let found = expected, wasFixed = false;
+    if (expected >= dur) { bounds.push(dur); corrected.push(false); continue; }
+    const tA = tgtEnd(steps[k]), tB = tgtStart(steps[k + 1]);
+    if (smooth && tA != null && tB != null && Math.abs(tA - tB) >= 15) {
+      const winSec = Math.min(300, Math.max(45, 0.65 * Math.min(steps[k].sec, steps[k + 1].sec)));
+      const sideSec = Math.min(45, Math.max(12, 0.3 * Math.min(steps[k].sec, steps[k + 1].sec)));
+      const side = Math.max(2, Math.round(sideSec / dt));
+      const lo = Math.max(bounds[k] + dt, expected - winSec), hi = Math.min(dur, expected + winSec);
+      const sideAvg = (i0, i1) => { let sm = 0, cn = 0; for (let i = Math.max(0, i0); i < Math.min(smooth.length, i1); i++) { sm += smooth[i]; cn++; } return cn >= 2 ? sm / cn : null; };
+      let bestCost = null;
+      for (let tSec = lo; tSec <= hi; tSec += dt) {
+        const idx = Math.round(tSec / dt);
+        const before = sideAvg(idx - side, idx), after = sideAvg(idx, idx + side);
+        if (before == null || after == null) continue;
+        const cost = Math.abs(before - tA) + Math.abs(after - tB) + Math.abs(tSec - expected) * 0.02;
+        if (bestCost == null || cost < bestCost - 0.001) { bestCost = cost; found = tSec; }
+      }
+      wasFixed = Math.abs(found - expected) > 5;
+    }
+    bounds.push(Math.max(bounds[k] + dt, Math.min(found, dur)));
+    corrected.push(wasFixed);
+  }
+  bounds.push(dur);
+  let planT = 0;
+  return steps.map((st, i) => {
+    const t0 = bounds[i];
+    const planT0 = planT; planT += st.sec;
+    const end = Math.min(bounds[i + 1], dur);
+    const covered = Math.max(0, end - t0);
     return {
-      i: i + 1, t0: t0, sec: st.sec, covered: covered,
+      i: i + 1, t0: t0, sec: covered, planSec: st.sec, covered: covered,
+      fixed: corrected[i] || Math.abs(t0 - planT0) > 5,
       target: st.from != null ? Math.round(st.from) + "→" + Math.round(st.to) + "W" : (st.watts != null ? Math.round(st.watts) + "W" : "-"),
       power: covered > 0 ? avgIn(s.power, t0, t0 + covered) : null,
       hr: covered > 0 ? avgIn(s.hr, t0, t0 + covered) : null,
@@ -1185,9 +1232,9 @@ async function showDetail(id) {
   const blocks = computeBlocks(a, plan);
   if (blocks) {
     $("dBlocksWrap").style.display = "";
-    $("dBlocks").innerHTML = "<div class='meta' style='margin-bottom:4px'>計画「" + escapeHtml(plan.title || "ワークアウト") + "」のブロックごとに、実績の時系列から集計しました（計画より短い場合は実施分のみ）。</div>"
+    $("dBlocks").innerHTML = "<div class='meta' style='margin-bottom:4px'>計画「" + escapeHtml(plan.title || "ワークアウト") + "」のブロックごとに、実績の時系列から集計しました。ブロックの区切りは実績パワーの変化点に合わせて自動補正しているので、途中でレストを短縮・延長しても後ろのブロックはずれません（時間が計画と違う行には計画時間も併記）。</div>"
       + "<table><tr><th>#</th><th>開始</th><th>目標</th><th>時間</th><th>平均パワー</th><th>平均心拍</th><th>平均ケイデンス</th></tr>"
-      + blocks.map(b => "<tr><td>" + b.i + "</td><td>" + fmtDur(b.t0) + "</td><td>" + b.target + "</td><td>" + fmtDur(b.sec) + (b.covered < b.sec ? "（実施 " + fmtDur(b.covered) + "）" : "") + "</td><td>" + (b.power != null ? b.power + "W" : "-") + "</td><td>" + (b.hr != null ? b.hr + "bpm" : "-") + "</td><td>" + (b.cadence != null ? b.cadence + "rpm" : "-") + "</td></tr>").join("")
+      + blocks.map(b => "<tr><td>" + b.i + "</td><td>" + fmtDur(b.t0) + "</td><td>" + b.target + "</td><td>" + fmtDur(b.sec) + (Math.abs(b.sec - b.planSec) > 5 ? "（計画 " + fmtDur(b.planSec) + "）" : "") + "</td><td>" + (b.power != null ? b.power + "W" : "-") + "</td><td>" + (b.hr != null ? b.hr + "bpm" : "-") + "</td><td>" + (b.cadence != null ? b.cadence + "rpm" : "-") + "</td></tr>").join("")
       + "</table>";
   } else {
     $("dBlocksWrap").style.display = "none";
@@ -1323,7 +1370,21 @@ function drawStackCharts(a, hiIdx) {
       ctx.beginPath(); ctx.moveTo(px, TP); ctx.lineTo(px, TP + ph);
       ctx.strokeStyle = "rgba(60,60,60,.65)"; ctx.setLineDash([4, 3]); ctx.stroke(); ctx.setLineDash([]);
       const v = vals[hiIdx];
-      if (v != null) { ctx.beginPath(); ctx.arc(px, yOf(v), 3.2, 0, Math.PI * 2); ctx.fillStyle = m.color; ctx.fill(); ctx.strokeStyle = "#fff"; ctx.lineWidth = 1.2; ctx.stroke(); }
+      if (v != null) {
+        ctx.beginPath(); ctx.arc(px, yOf(v), 3.2, 0, Math.PI * 2); ctx.fillStyle = m.color; ctx.fill(); ctx.strokeStyle = "#fff"; ctx.lineWidth = 1.2; ctx.stroke();
+        // その時点の数値をグラフ上にも出す（右端・上端では内側に寄せる）
+        const label = m.fmt(v);
+        ctx.font = "bold 11px sans-serif";
+        const tw = ctx.measureText(label).width;
+        let lx = px + 9; if (lx + tw + 8 > LP + pw) lx = px - tw - 17;
+        let ly = yOf(v) - 10; if (ly < TP + 9) ly = yOf(v) + 20;
+        ctx.beginPath();
+        if (ctx.roundRect) ctx.roundRect(lx - 4, ly - 9, tw + 8, 15, 4); else ctx.rect(lx - 4, ly - 9, tw + 8, 15);
+        ctx.fillStyle = "rgba(255,255,255,.92)"; ctx.fill();
+        ctx.strokeStyle = m.color; ctx.lineWidth = 1; ctx.stroke();
+        ctx.fillStyle = "#222"; ctx.textAlign = "left";
+        ctx.fillText(label, lx, ly + 2);
+      }
     }
   }
 }
