@@ -150,7 +150,7 @@
 </head>
 <body>
 <header>
-  <h1>🚴 RideLog</h1><span class="ver">v5.7（ブロック補正の探索幅を修正）</span>
+  <h1>🚴 RideLog</h1><span class="ver">v5.8（全グラフにカーソル値ラベル）</span>
 </header>
 <nav id="tabbar">
   <button data-nav="home" class="on">🏠 ホーム</button>
@@ -1333,6 +1333,21 @@ function stackPointer(a, e, canvas) {
   $("chartTip").textContent = parts.join(" / ");
   drawStackCharts(a, idx);
 }
+function chartValueLabel(ctx, px, py, text, color, plotL, plotR, plotT, below) {
+  // カーソル位置の数値を、点のそばにラベルで出す（端では内側に寄せる）
+  ctx.font = "bold 11px sans-serif";
+  const tw = ctx.measureText(text).width;
+  let lx = px + 9; if (lx + tw + 8 > plotR) lx = px - tw - 17;
+  if (lx < plotL + 2) lx = plotL + 2;
+  let ly = below ? py + 20 : py - 10;
+  if (!below && ly - 9 < plotT + 2) ly = py + 20;
+  ctx.beginPath();
+  if (ctx.roundRect) ctx.roundRect(lx - 4, ly - 9, tw + 8, 15, 4); else ctx.rect(lx - 4, ly - 9, tw + 8, 15);
+  ctx.fillStyle = "rgba(255,255,255,.92)"; ctx.fill();
+  ctx.strokeStyle = color; ctx.lineWidth = 1; ctx.stroke();
+  ctx.fillStyle = "#222"; ctx.textAlign = "left";
+  ctx.fillText(text, lx, ly + 2);
+}
 function drawStackCharts(a, hiIdx) {
   const ms = window._stackMetrics || [];
   const s = a.series; if (!s) return;
@@ -1378,18 +1393,8 @@ function drawStackCharts(a, hiIdx) {
       const v = vals[hiIdx];
       if (v != null) {
         ctx.beginPath(); ctx.arc(px, yOf(v), 3.2, 0, Math.PI * 2); ctx.fillStyle = m.color; ctx.fill(); ctx.strokeStyle = "#fff"; ctx.lineWidth = 1.2; ctx.stroke();
-        // その時点の数値をグラフ上にも出す（右端・上端では内側に寄せる）
-        const label = m.fmt(v);
-        ctx.font = "bold 11px sans-serif";
-        const tw = ctx.measureText(label).width;
-        let lx = px + 9; if (lx + tw + 8 > LP + pw) lx = px - tw - 17;
-        let ly = yOf(v) - 10; if (ly < TP + 9) ly = yOf(v) + 20;
-        ctx.beginPath();
-        if (ctx.roundRect) ctx.roundRect(lx - 4, ly - 9, tw + 8, 15, 4); else ctx.rect(lx - 4, ly - 9, tw + 8, 15);
-        ctx.fillStyle = "rgba(255,255,255,.92)"; ctx.fill();
-        ctx.strokeStyle = m.color; ctx.lineWidth = 1; ctx.stroke();
-        ctx.fillStyle = "#222"; ctx.textAlign = "left";
-        ctx.fillText(label, lx, ly + 2);
+        // その時点の数値をグラフ上にも出す
+        chartValueLabel(ctx, px, yOf(v), m.fmt(v), m.color, LP, LP + pw, TP);
       }
     }
   }
@@ -1482,6 +1487,7 @@ function drawPowerCurve(a) {
     ctx.strokeStyle = "rgba(60,60,60,.65)"; ctx.lineWidth = 1; ctx.setLineDash([4, 3]); ctx.stroke(); ctx.setLineDash([]);
     ctx.beginPath(); ctx.arc(px, yOf(hi.v), 5, 0, Math.PI * 2);
     ctx.fillStyle = "#3c6e1f"; ctx.fill(); ctx.strokeStyle = "#fff"; ctx.lineWidth = 1.5; ctx.stroke();
+    chartValueLabel(ctx, px, yOf(hi.v), fmtSec(hi.sec) + " " + hi.v + "W", "#3c6e1f", LP, LP + pw, TP);
     const cv = compareAt(cmp, hi.sec);
     $("powerCurveTip").textContent = "▶ " + fmtSec(hi.sec) + "：最大平均パワー " + hi.v + "W（FTP比 " + Math.round(hi.v / (a.ftpUsed || getFtp()) * 100) + "%）"
       + (cv != null ? " ／ 過去ベスト " + cv + "W（差 " + (hi.v - cv >= 0 ? "+" : "") + (hi.v - cv) + "W）" : "");
@@ -2444,6 +2450,10 @@ function drawPwCurve() {
       ctx.beginPath(); ctx.arc(X(s), Y(dv), s === pwCursorSecs ? 4.5 : 3, 0, 7); ctx.fillStyle = sr.color; ctx.fill();
     }
   }
+  if (pwCursorSecs) {
+    const dv = pwDisp(pwView.cur[pwCursorSecs]);
+    if (dv != null) chartValueLabel(ctx, X(pwCursorSecs), Y(dv), pwUnit === "w" ? dv + "W" : dv + " W/kg", "#3c6e1f", 8, w - 8, 0);
+  }
   ctx.fillStyle = "#3c6e1f"; ctx.fillText("当期", 8, 12);
   if (pwCmpPrev && pwView.prev) { ctx.fillStyle = "#9e9e9e"; ctx.fillText("前期", 44, 12); }
   if (pwCmpAll) { ctx.fillStyle = "#1565c0"; ctx.fillText("全期間", pwCmpPrev && pwView.prev ? 80 : 44, 12); }
@@ -2753,9 +2763,27 @@ function renderFitnessSec(fit, range, today) {
   const fVals = pts.map(p => ftpAt(p.date));
   const kVals = pts.map((p, i) => wVals[i] ? Math.round(fVals[i] / wVals[i] * 100) / 100 : null);
   const dateOpts = { dates: pts.map(p => p.date) };
-  drawLineChart($("fChWeight"), [{ color: "#1565c0", values: wVals, ownScale: true, unit: "kg" }], 0, dateOpts);
-  drawLineChart($("fChFtp"), [{ color: "#ef6c00", values: fVals, ownScale: true, unit: "W" }], 0, dateOpts);
-  drawLineChart($("fChWkg"), [{ color: "#6a1b9a", values: kVals, ownScale: true, unit: "W/kg" }], 0, dateOpts);
+  const lcCursor = (id, seriesList, fmt) => {
+    const c = $(id); if (!c) return;
+    window._lcState = window._lcState || {};
+    const st = window._lcState[id] || (window._lcState[id] = { cursor: null });
+    st.seriesList = seriesList; st.dates = dateOpts.dates; st.fmt = fmt;
+    drawLineChart(c, seriesList, 0, { dates: st.dates, cursor: st.cursor, cursorFmt: fmt });
+    if (!c.dataset.lcBound) {
+      c.dataset.lcBound = "1"; c.style.touchAction = "pan-y";
+      const move = e => {
+        const s2 = window._lcState[id]; if (!s2 || !s2.seriesList) return;
+        const r = c.getBoundingClientRect();
+        const n2 = s2.seriesList[0].values.length;
+        const idx = Math.max(0, Math.min(n2 - 1, Math.round((e.clientX - r.left) / Math.max(1, r.width) * (n2 - 1))));
+        if (s2.cursor !== idx) { s2.cursor = idx; drawLineChart(c, s2.seriesList, 0, { dates: s2.dates, cursor: idx, cursorFmt: s2.fmt }); }
+      };
+      c.onpointermove = move; c.onpointerdown = move;
+    }
+  };
+  lcCursor("fChWeight", [{ color: "#1565c0", values: wVals, ownScale: true, unit: "kg" }], v => (Math.round(v * 10) / 10) + "kg");
+  lcCursor("fChFtp", [{ color: "#ef6c00", values: fVals, ownScale: true, unit: "W" }], v => Math.round(v) + "W");
+  lcCursor("fChWkg", [{ color: "#6a1b9a", values: kVals, ownScale: true, unit: "W/kg" }], v => (Math.round(v * 100) / 100) + " W/kg");
 }
 function fitScales() {
   const pts = fitView.pts;
@@ -2791,6 +2819,8 @@ function drawFitMain() {
     for (const [get, color] of [[p => p.ctl, "#3c6e1f"], [p => p.atl, "#c62828"]]) {
       ctx.beginPath(); ctx.arc(X(fitCursor), Y(get(pts[fitCursor])), 3.5, 0, 7); ctx.fillStyle = color; ctx.fill();
     }
+    chartValueLabel(ctx, X(fitCursor), Y(pts[fitCursor].ctl), "CTL " + Math.round(pts[fitCursor].ctl), "#3c6e1f", 0, w, 0);
+    chartValueLabel(ctx, X(fitCursor), Y(pts[fitCursor].atl), "ATL " + Math.round(pts[fitCursor].atl), "#c62828", 0, w, 0, true);
   }
   ctx.fillStyle = "#999"; ctx.font = "9px sans-serif"; ctx.textAlign = "center";
   for (const f of [0, 0.25, 0.5, 0.75, 1]) {
@@ -2830,6 +2860,7 @@ function drawFitForm() {
   if (fitCursor >= 0 && fitCursor < n) {
     ctx.strokeStyle = "#bbb"; ctx.beginPath(); ctx.moveTo(X(fitCursor), 0); ctx.lineTo(X(fitCursor), h); ctx.stroke();
     ctx.beginPath(); ctx.arc(X(fitCursor), Y(pts[fitCursor].tsb), 3.5, 0, 7); ctx.fillStyle = "#555"; ctx.fill();
+    chartValueLabel(ctx, X(fitCursor), Y(pts[fitCursor].tsb), "TSB " + (pts[fitCursor].tsb > 0 ? "+" : "") + Math.round(pts[fitCursor].tsb), "#555", 0, w, 0);
   }
   ctx.fillStyle = "#999"; ctx.font = "9px sans-serif"; ctx.textAlign = "center";
   for (const f of [0, 0.25, 0.5, 0.75, 1]) {
@@ -2986,6 +3017,21 @@ function drawLineChart(canvas, seriesList, days, opts) {
       started ? ctx.lineTo(px, py) : ctx.moveTo(px, py); started = true;
     });
     ctx.strokeStyle = s.color; ctx.lineWidth = 1.4; ctx.stroke();
+  }
+  // カーソル（先頭系列の、その時点の値をグラフ上に出す）
+  if (opts.cursor != null && sliced.length && n > 1) {
+    const s0 = sliced[0];
+    const idx = Math.max(0, Math.min(n - 1, opts.cursor));
+    const v = s0.values[idx];
+    if (v != null) {
+      let sMin = min, sMax = max;
+      if (s0.own) { const sc = ownScales[0]; if (sc) { sMin = sc.lo; sMax = sc.hi; } }
+      const px = idx / (n - 1) * w, py = ph - (v - sMin) / (sMax - sMin) * ph;
+      ctx.strokeStyle = "rgba(60,60,60,.5)"; ctx.setLineDash([4, 3]);
+      ctx.beginPath(); ctx.moveTo(px, 0); ctx.lineTo(px, ph); ctx.stroke(); ctx.setLineDash([]);
+      ctx.beginPath(); ctx.arc(px, py, 3.2, 0, Math.PI * 2); ctx.fillStyle = s0.color; ctx.fill(); ctx.strokeStyle = "#fff"; ctx.lineWidth = 1.2; ctx.stroke();
+      chartValueLabel(ctx, px, py, opts.cursorFmt ? opts.cursorFmt(v) : String(Math.round(v * 10) / 10), s0.color, 0, w, 0);
+    }
   }
   // 横軸の日付ラベル
   if (opts.dates && opts.dates.length && n > 1) {
