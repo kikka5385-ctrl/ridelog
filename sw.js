@@ -1,6 +1,6 @@
 // RideLog service worker: ネットワーク優先（更新がすぐ反映される方式）
 // 取得できたらキャッシュも更新し、オフライン時はキャッシュから出す
-const CACHE = "ridelog-v5.12";
+const CACHE = "ridelog-v5.13";
 const ASSETS = ["./", "./index.html", "./manifest.webmanifest"];
 self.addEventListener("install", e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(ASSETS)).then(() => self.skipWaiting()));

@@ -150,7 +150,7 @@
 </head>
 <body>
 <header>
-  <h1>🚴 RideLog</h1><span class="ver">v5.12（閾値心拍を設定可能に・心拍ゾーンをintervals.icu準拠に）</span>
+  <h1>🚴 RideLog</h1><span class="ver">v5.13（心拍の推定補助・詳細に心拍の累積時間グラフ）</span>
 </header>
 <nav id="tabbar">
   <button data-nav="home" class="on">🏠 ホーム</button>
@@ -409,6 +409,9 @@
     </div>
     <h2 style="margin-top:14px">ゾーン分布</h2>
     <div id="dZones"></div>
+    <h2 style="margin-top:14px">心拍の累積時間</h2>
+    <canvas id="hrCum" height="190" style="width:100%; display:block"></canvas>
+    <div class="meta" id="hrCumTip">その心拍数以上で過ごした累積時間です。VO2maxインターバルが効いているか（高い心拍にどれだけ長く入れたか）の確認に使えます。</div>
     <div id="dBlocksWrap">
       <h2 style="margin-top:14px">ワークアウトのブロック別</h2>
       <div id="dBlocks"></div>
@@ -452,6 +455,10 @@
     <div class="row" style="margin-top:8px">
       <button class="sub" id="estWprimeBtn">W'を推定する</button>
       <span class="meta" id="wprimeEstOut"></span>
+    </div>
+    <div class="row" style="margin-top:8px">
+      <button class="sub" id="estHrBtn">心拍を推定する</button>
+      <span class="meta" id="hrEstOut"></span>
     </div>
   </div>
   <div class="card">
@@ -1093,6 +1100,119 @@ if ($("estWprimeBtn")) {
     toast("W'の推定ができました： " + (fit.wp / 1000) + "kJ（CP " + fit.cp + "W）");
   };
 }
+/* --- 心拍の推定補助（v5.13） ---
+   最大心拍は「観測できた最大値＝下限」として示し、力尽きるテスト（ランプ等）のピークがある場合だけ
+   「ピーク〜ピーク+5bpm」を目安として出す。閾値心拍は、FTP付近で安定して20分続いた区間を探し、
+   その区間の5〜20分の平均心拍を候補とする。どちらも採用は手動のみ（W'推定と同じ方針）で、
+   推定しただけでは設定値は変わらない。 */
+function findLthrCandidate(a) {
+  const s = a.series;
+  if (!s || !s.power || !s.hr || !s.power.some(v => v != null) || !s.hr.some(v => v != null)) return null;
+  const step = s.step || 1, ftp = a.ftpUsed || getFtp();
+  const winN = Math.round(1200 / step);
+  if (winN < 10 || s.power.length < winN) return null;
+  const n = s.power.length;
+  const pPre = new Float64Array(n + 1), hPre = new Float64Array(n + 1), hCnt = new Float64Array(n + 1);
+  for (let i = 0; i < n; i++) {
+    pPre[i + 1] = pPre[i] + (s.power[i] || 0);
+    hPre[i + 1] = hPre[i] + (s.hr[i] || 0);
+    hCnt[i + 1] = hCnt[i] + (s.hr[i] != null && s.hr[i] > 0 ? 1 : 0);
+  }
+  const segOff = Math.round(300 / step); // 最初の5分は心拍の立ち上がりとして除く
+  const slide = Math.max(1, Math.round(15 / step));
+  let best = null;
+  for (let s0 = 0; s0 + winN <= n; s0 += slide) {
+    const avgP = (pPre[s0 + winN] - pPre[s0]) / winN;
+    if (avgP < ftp * 0.93 || avgP > ftp * 1.10) continue;
+    if ((hCnt[s0 + winN] - hCnt[s0]) / winN < 0.9) continue;
+    // 安定性：区間内のサンプルが平均の80%未満／125%超に大きく外れるものが多い区間は
+    // インターバルの寄せ集めとみなして除く（20分の持続努力だけを拾う）
+    const stride = Math.max(1, Math.floor(winN / 40));
+    let cnt = 0, off = 0;
+    for (let i = s0; i < s0 + winN; i += stride) { const p = s.power[i]; cnt++; if (p == null || p < avgP * 0.8 || p > avgP * 1.25) off++; }
+    if (cnt && off / cnt > 0.15) continue;
+    // 区間の切り出し位置の検証：最初と最後の60秒も強度が保たれ、前後60秒は低強度に落ちている
+    // 区間だけを対象にする（テストの前後の回復やクールダウンを巻き込んだ薄い区間や、
+    // より長い努力の部分区間は除く。bestAllOutPower と同じ考え方）
+    const edgeN = Math.max(1, Math.round(60 / step));
+    const firstAvg = (pPre[s0 + edgeN] - pPre[s0]) / edgeN;
+    const lastAvg = (pPre[s0 + winN] - pPre[s0 + winN - edgeN]) / edgeN;
+    if (firstAvg < avgP * 0.90 || lastAvg < avgP * 0.90) continue;
+    if (s0 > 0) { const pb = Math.max(0, s0 - edgeN); const pa = (pPre[s0] - pPre[pb]) / (s0 - pb); if (pa > avgP * 0.78) continue; }
+    const e0 = s0 + winN;
+    if (e0 < n) { const qe = Math.min(n, e0 + edgeN); const qa = (pPre[qe] - pPre[e0]) / (qe - e0); if (qa > avgP * 0.78) continue; }
+    const segN = winN - segOff;
+    const segAvg = (hPre[s0 + winN] - hPre[s0 + segOff]) / Math.max(1, (hCnt[s0 + winN] - hCnt[s0 + segOff]));
+    if ((hCnt[s0 + winN] - hCnt[s0 + segOff]) / segN < 0.9) continue;
+    // ドリフト確認：区間後半（12.5〜20分）と前半（5〜12.5分）の平均心拍の差が大きすぎる区間は除く
+    const mid = s0 + segOff + Math.floor(segN / 2);
+    const h1 = (hPre[mid] - hPre[s0 + segOff]) / Math.max(1, (hCnt[mid] - hCnt[s0 + segOff]));
+    const h2 = (hPre[s0 + winN] - hPre[mid]) / Math.max(1, (hCnt[s0 + winN] - hCnt[mid]));
+    if (Math.abs(h2 - h1) > 9) continue;
+    const score = -Math.abs(avgP / ftp - 1.02);
+    if (!best || score > best.score) best = { hr: Math.round(segAvg), avgPower: Math.round(avgP), score: score, date: a.date, name: a.name || "" };
+  }
+  return best;
+}
+function estimateHrFromActs(acts) {
+  const withHr = (acts || []).filter(a => a.maxHr != null);
+  if (!withHr.length) return null;
+  let refDate = withHr[0].date;
+  for (const a of withHr) if (a.date > refDate) refDate = a.date;
+  const cutD = new Date(refDate + "T00:00:00"); cutD.setFullYear(cutD.getFullYear() - 1);
+  const cutStr = fmtDate(Math.floor(cutD.getTime() / 1000));
+  let obsAll = null, obsRecent = null, testPeak = null;
+  for (const a of withHr) {
+    if (!obsAll || a.maxHr > obsAll.hr) obsAll = { hr: a.maxHr, date: a.date, name: a.name || "" };
+    if (a.date >= cutStr && (!obsRecent || a.maxHr > obsRecent.hr)) obsRecent = { hr: a.maxHr, date: a.date, name: a.name || "" };
+    if (/ランプ|Ramp|MMP|テスト|Test|FTP/i.test(a.name || "") && (!testPeak || a.maxHr > testPeak.hr)) testPeak = { hr: a.maxHr, date: a.date, name: a.name || "" };
+  }
+  let lthrCand = null;
+  for (const a of (acts || [])) {
+    const c = findLthrCandidate(a);
+    if (c && (!lthrCand || c.score > lthrCand.score || (c.score === lthrCand.score && c.date > lthrCand.date))) lthrCand = c;
+  }
+  if (lthrCand) delete lthrCand.score;
+  return { obsAll: obsAll, obsRecent: obsRecent, recentFrom: cutStr, testPeak: testPeak, lthrCand: lthrCand, basedOn: withHr.length };
+}
+async function estimateHr() {
+  const acts = await dbAll();
+  const est = estimateHrFromActs(acts);
+  if (!est) return null;
+  est.method = "hr1";
+  est.computedAt = new Date().toISOString();
+  try { localStorage.setItem("ridelog.hrEst", JSON.stringify(est)); } catch (e) {}
+  return est;
+}
+function getHrEst() { try { const est = JSON.parse(localStorage.getItem("ridelog.hrEst") || "null"); return (est && est.method === "hr1") ? est : null; } catch (e) { return null; } }
+function renderHrEst() {
+  const out = $("hrEstOut"); if (!out) return;
+  const est = getHrEst();
+  if (!est) { out.textContent = "記録の中から、観測できた最大心拍（＝真の最大心拍の下限）と、FTP付近で20分安定して続いた区間から拾う閾値心拍の候補を表示します。推定値は自動では反映されず、「推定値を使う」を押したときだけ設定値になります（手入力優先）。現在の設定は最大心拍 " + getMaxHr() + "bpm／閾値心拍 " + getLthr() + "bpm です。"; return; }
+  const d = new Date(est.computedAt);
+  const md = ds => (ds || "").slice(5).replace("-", "/");
+  let html = "現在の設定：最大心拍 " + getMaxHr() + "bpm／閾値心拍 " + getLthr() + "bpm（" + (d.getMonth() + 1) + "/" + d.getDate() + " 推定、心拍のある記録 " + est.basedOn + "件）";
+  if (est.obsRecent) html += "<div style='margin-top:4px'>観測最大心拍（直近12か月）：" + est.obsRecent.hr + "bpm（" + md(est.obsRecent.date) + " " + escapeHtml(est.obsRecent.name) + "）――真の最大心拍はこれ以上です。これだけでは最大心拍は決められません</div>";
+  if (est.obsAll && (!est.obsRecent || est.obsAll.hr !== est.obsRecent.hr)) html += "<div style='margin-top:2px'>観測最大心拍（全期間）：" + est.obsAll.hr + "bpm（" + md(est.obsAll.date) + " " + escapeHtml(est.obsAll.name) + "）</div>";
+  if (est.testPeak) html += "<div style='margin-top:4px'>テスト（ランプ等）のピーク心拍：" + est.testPeak.hr + "bpm（" + md(est.testPeak.date) + " " + escapeHtml(est.testPeak.name) + "）――力尽きたテストなら、真の最大心拍はこの値〜+" + "5bpmが目安です <button class='sub' id='adoptMaxHrBtn'>ピーク値を最大心拍に設定（" + est.testPeak.hr + "bpm）</button></div>";
+  if (est.lthrCand) html += "<div style='margin-top:4px'>閾値心拍の候補：" + est.lthrCand.hr + "bpm（" + md(est.lthrCand.date) + " " + escapeHtml(est.lthrCand.name) + "、平均 " + est.lthrCand.avgPower + "Wで20分続いた区間の5〜20分の平均心拍） <button class='sub' id='adoptLthrBtn'>推定値を使う（閾値心拍を " + est.lthrCand.hr + "bpm に設定）</button></div>";
+  else html += "<div style='margin-top:4px'>閾値心拍の候補は見つかりませんでした（FTP付近で20分安定して続いた区間がまだありません。20分走テストを実施すると候補が出ます）</div>";
+  out.innerHTML = html;
+  const bm = $("adoptMaxHrBtn");
+  if (bm) bm.onclick = () => { localStorage.setItem("ridelog.maxHr", est.testPeak.hr); if ($("maxHr")) $("maxHr").value = est.testPeak.hr; window._hrzCache = {}; markSyncDirty(); renderHrEst(); toast("最大心拍を " + est.testPeak.hr + "bpm に設定しました"); };
+  const bl = $("adoptLthrBtn");
+  if (bl) bl.onclick = () => { localStorage.setItem("ridelog.lthr", est.lthrCand.hr); if ($("lthr")) $("lthr").value = est.lthrCand.hr; window._hrzCache = {}; markSyncDirty(); renderHrEst(); toast("閾値心拍を " + est.lthrCand.hr + "bpm に設定しました"); };
+}
+if ($("estHrBtn")) {
+  renderHrEst();
+  $("estHrBtn").onclick = async () => {
+    const out = $("hrEstOut"); if (out) out.textContent = "推定を計算しています…（記録が多いと少し時間がかかります）";
+    const est = await estimateHr();
+    if (!est) { if (out) out.textContent = "心拍のある記録がないため推定できませんでした。設定値は変更していません。"; return; }
+    renderHrEst();
+    toast("心拍の推定ができました");
+  };
+}
 function hrPct(v) { return v == null ? null : Math.round(v / getMaxHr() * 100); }
 function intensityOf(a) { const v = ifOf(a); return v == null ? null : Math.round(v * 100); }
 
@@ -1199,6 +1319,7 @@ async function showDetail(id) {
   currentId = id;
   const a = detailItem;
   window._wbal = null; window._wbalFor = null; window._cumDist = null; window._cumDistFor = null;
+  window._hrCum = null; window._hrCumFor = null; window._hrCumHi = null; window._hrCumHiFor = null;
   window._pcAll = all; window._pcHi = null; window._pcHiFor = null; window._pcComparePts = undefined;
   $("dTitle").textContent = a.date + " の記録";
   const inten = intensityOf(a);
@@ -1280,6 +1401,14 @@ async function showDetail(id) {
   showPage("detail");
   drawStackCharts(a);
   drawPowerCurve(a);
+  drawHrCum(a);
+  const hc = $("hrCum");
+  if (hc) {
+    hc.style.touchAction = "pan-y";
+    const hHandler = e => hrCumPointer(a, e);
+    hc.onpointermove = hHandler; hc.onpointerdown = hHandler;
+    hc.onpointerleave = () => { /* 離しても最後に触れていた数値を残す */ };
+  }
   const pc = $("powerCurve");
   if (pc) {
     pc.style.touchAction = "pan-y";
@@ -1541,6 +1670,129 @@ function powerCurvePointer(a, e) {
   if (v == null) return;
   window._pcHi = { sec: sec, v: v }; window._pcHiFor = a.id;
   drawPowerCurve(a);
+}
+
+/* ---- 心拍の累積時間（その心拍数以上で過ごした時間。intervals.icuの同名グラフの再現、v5.13） ---- */
+function hrCumCurve(a) {
+  // 1bpmごとの滞在時間を積み上げ、心拍の高い方から累積した点列を返す
+  if (window._hrCumFor === a.id && window._hrCum) return window._hrCum;
+  const hr = a.series && a.series.hr;
+  let out = null;
+  if (hr && hr.some(v => v != null && v > 0)) {
+    const step = a.series.step || 1;
+    const bucket = {};
+    let total = 0, mn = Infinity, mx = 0;
+    for (const v of hr) {
+      if (v == null || v <= 0) continue;
+      const b = Math.round(v);
+      bucket[b] = (bucket[b] || 0) + step;
+      total += step;
+      if (b < mn) mn = b;
+      if (b > mx) mx = b;
+    }
+    const pts = [];
+    let cum = 0;
+    for (let b = mx; b >= mn; b--) { cum += bucket[b] || 0; pts.push({ hr: b, secs: cum }); }
+    out = { pts: pts, total: total, minHr: mn, maxHr: mx };
+  }
+  window._hrCum = out; window._hrCumFor = a.id;
+  return out;
+}
+function hrCumAt(curve, hr) {
+  if (!curve) return 0;
+  if (hr > curve.maxHr) return 0;
+  if (hr <= curve.minHr) return curve.total;
+  for (const p of curve.pts) if (p.hr <= hr) return p.secs;
+  return curve.total;
+}
+function hrZoneBoundsList() {
+  // hrZoneRangeText と同じ境界（下限bpm）の数値版。Z1の下限は null
+  const lthr = hrLthr();
+  const los = [null];
+  for (let z = 1; z < 7; z++) los.push(Math.ceil((HR_ZONE_PCTS[z - 1] + 1 - 0.5) / 100 * lthr));
+  const out = [];
+  for (let z = 0; z < 7; z++) out.push({ z: z, lo: los[z], hi: z === 6 ? getMaxHr() : los[z + 1] - 1 });
+  return out;
+}
+const HRCUM_YTICKS = [1, 10, 30, 60, 300, 600, 1200, 1800, 3600, 7200, 10800];
+function hrCumTickLabel(t) { return t < 60 ? t + "s" : (t % 3600 === 0 ? (t / 3600) + "h" : (t / 60) + "m"); }
+function drawHrCum(a) {
+  const c = $("hrCum"); if (!c) return;
+  const curve = hrCumCurve(a);
+  const tip = $("hrCumTip");
+  if (!curve) { if (tip) tip.textContent = "心拍データがないため、累積時間は作れません。"; const ctx0 = c.getContext("2d"); ctx0 && ctx0.clearRect(0, 0, c.width, c.height); return; }
+  const dpr = window.devicePixelRatio || 1;
+  const w = c.clientWidth || 600, H = 190;
+  c.width = w * dpr; c.height = H * dpr;
+  const ctx = c.getContext("2d"); ctx.scale(dpr, dpr);
+  ctx.clearRect(0, 0, w, H);
+  const LP = 38, RP = 8, TP = 10, BP = 32, pw = w - LP - RP, ph = H - TP - BP;
+  const xMax = Math.ceil((curve.maxHr + 2) / 5) * 5;
+  const xMin = Math.max(40, Math.floor((curve.minHr - 5) / 10) * 10);
+  const yMax = HRCUM_YTICKS.find(t => t >= curve.total) || 10800;
+  const xOf = hr => LP + (xMax - hr) / Math.max(1, xMax - xMin) * pw;
+  const yOf = t => TP + (1 - Math.log10(Math.max(1, t)) / Math.log10(yMax)) * ph;
+  window._hrCumX = { xMin: xMin, xMax: xMax };
+  // 横罫線と縦軸ラベル（対数）
+  ctx.font = "9px sans-serif";
+  for (const t of HRCUM_YTICKS) {
+    if (t > yMax) break;
+    const y = yOf(t);
+    ctx.beginPath(); ctx.moveTo(LP, y); ctx.lineTo(LP + pw, y);
+    ctx.strokeStyle = "rgba(120,120,120,.28)"; ctx.lineWidth = 1; ctx.stroke();
+    ctx.fillStyle = "#777"; ctx.textAlign = "right"; ctx.fillText(hrCumTickLabel(t), LP - 4, y + 3);
+  }
+  // 縦軸タイトル
+  ctx.save(); ctx.translate(9, TP + ph / 2); ctx.rotate(-Math.PI / 2);
+  ctx.fillStyle = "#999"; ctx.textAlign = "center"; ctx.font = "9px sans-serif"; ctx.fillText("Cumulative Time", 0, 0); ctx.restore();
+  // 横軸ラベル（10bpmごと）
+  ctx.font = "9px sans-serif"; ctx.fillStyle = "#999"; ctx.textAlign = "center";
+  for (let hr = Math.ceil(xMin / 10) * 10; hr <= xMax; hr += 10) ctx.fillText(String(hr), xOf(hr), TP + ph + 11);
+  // ゾーン帯（下段）：現在の閾値心拍基準のZ1〜Z7を、高い方から左→右に並べる
+  const zb = hrZoneBoundsList();
+  ctx.font = "9px sans-serif";
+  for (let z = 6; z >= 0; z--) {
+    const lo = zb[z].lo == null ? xMin : Math.max(zb[z].lo, xMin);
+    const hi = Math.min(zb[z].hi, xMax);
+    if (hi < xMin || lo > xMax || hi < lo) continue;
+    const cx = (xOf(hi) + xOf(lo)) / 2;
+    if (xOf(lo) - xOf(hi) < 14) continue; // 狭すぎる帯はラベルを省略
+    ctx.fillStyle = "#999"; ctx.textAlign = "center"; ctx.fillText("Z" + (z + 1), cx, H - 4);
+    if (zb[z].lo != null && zb[z].lo > xMin && zb[z].lo <= xMax) {
+      ctx.beginPath(); ctx.moveTo(xOf(zb[z].lo - 0.5), TP + ph + 14); ctx.lineTo(xOf(zb[z].lo - 0.5), TP + ph + 18);
+      ctx.strokeStyle = "rgba(120,120,120,.5)"; ctx.stroke();
+    }
+  }
+  // カーブ
+  ctx.beginPath();
+  curve.pts.forEach((p, i) => { const px = xOf(p.hr), py = yOf(p.secs); i ? ctx.lineTo(px, py) : ctx.moveTo(px, py); });
+  ctx.strokeStyle = "#c2185b"; ctx.lineWidth = 1.8; ctx.stroke();
+  // ハイライト（初期値は閾値心拍：それ以上で過ごした時間がすぐ分かる）
+  let hi = (window._hrCumHiFor === a.id && window._hrCumHi != null) ? window._hrCumHi : Math.min(xMax, Math.max(xMin, hrLthr()));
+  hi = Math.round(Math.min(xMax, Math.max(xMin, hi)));
+  window._hrCumHi = hi; window._hrCumHiFor = a.id;
+  const secs = hrCumAt(curve, hi);
+  const px = xOf(hi);
+  ctx.beginPath(); ctx.moveTo(px, TP); ctx.lineTo(px, TP + ph);
+  ctx.strokeStyle = "rgba(60,60,60,.65)"; ctx.lineWidth = 1; ctx.setLineDash([4, 3]); ctx.stroke(); ctx.setLineDash([]);
+  if (secs > 0) {
+    const py = yOf(secs);
+    ctx.beginPath(); ctx.arc(px, py, 4, 0, Math.PI * 2);
+    ctx.fillStyle = "#c2185b"; ctx.fill(); ctx.strokeStyle = "#fff"; ctx.lineWidth = 1.4; ctx.stroke();
+    chartValueLabel(ctx, px, py, hi + " bpm", "#c2185b", LP, LP + pw, TP);
+  }
+  if (tip) tip.textContent = "▶ " + hi + " bpm（最大心拍比 " + hrPct(hi) + "%）以上で " + fmtDur(secs) + " 過ごしました。グラフに触れる／マウスを合わせると心拍を動かして読めます（離しても数値は残ります）。ゾーン帯は現在の閾値心拍 " + hrLthr() + "bpm基準です。";
+}
+function hrCumPointer(a, e) {
+  const curve = hrCumCurve(a);
+  if (!curve || !window._hrCumX) return;
+  const c = $("hrCum"); const rect = c.getBoundingClientRect();
+  const LP = 38, RP = 8, pw = rect.width - LP - RP;
+  const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left - LP) / Math.max(1, pw)));
+  const hr = Math.round(window._hrCumX.xMax - ratio * (window._hrCumX.xMax - window._hrCumX.xMin));
+  if (window._hrCumHiFor === a.id && window._hrCumHi === hr) return;
+  window._hrCumHi = hr; window._hrCumHiFor = a.id;
+  drawHrCum(a);
 }
 
 /* ================= アクティビティ表示ヘルパー ================= */
