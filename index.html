@@ -167,7 +167,7 @@
 </head>
 <body>
 <header>
-  <h1>🚴 RideLog</h1><span class="ver">v6.6.1（ステップスキップ時にプロファイルが追従するよう修正）</span>
+  <h1>🚴 RideLog</h1><span class="ver">v6.7（削除が他端末にも伝わるよう同期を修正）</span>
 </header>
 <nav id="tabbar">
   <button data-nav="home" class="on">🏠 ホーム</button>
@@ -939,7 +939,26 @@ async function dbPut(item) {
     rq.onsuccess = () => { markSyncDirty(); res(); }; rq.onerror = () => rej(rq.error);
   });
 }
-async function dbDel(id) {
+/* 削除の伝播（墓石）：削除したIDを記録して同期ペイロードに含め、他端末でも消えるようにする。
+   項目側に更新時刻がないため、ID単位で「削除が勝つ」ルールにする（IDは作成ごとに一意）。 */
+function getTombstones() {
+  let t = {};
+  try { t = JSON.parse(localStorage.getItem("ridelog.tombstones")) || {}; } catch (e) {}
+  const cutoff = new Date(Date.now() - 180 * 86400000).toISOString();
+  for (const kind of Object.keys(t)) for (const id of Object.keys(t[kind])) if (t[kind][id] < cutoff) delete t[kind][id];
+  return t;
+}
+function addTombstone(kind, id) {
+  if (!id) return;
+  const t = getTombstones();
+  const k = t[kind] || (t[kind] = {});
+  if (!k[id]) { k[id] = new Date().toISOString(); localStorage.setItem("ridelog.tombstones", JSON.stringify(t)); }
+}
+function isTombstoned(kind, id) {
+  const t = getTombstones();
+  return !!(t[kind] && t[kind][id]);
+}
+async function dbDel(id) { addTombstone("activities", id);
   const db = await openDb();
   return new Promise((res, rej) => {
     const rq = db.transaction("activities", "readwrite").objectStore("activities").delete(id);
@@ -3162,9 +3181,14 @@ if (getIntervalsKey()) {
 
 /* ================= バックアップ ================= */
 async function buildPayload() {
+  const tomb = getTombstones();
   return {
     app: "ridelog", version: 2, exportedAt: new Date().toISOString(),
-    activities: await dbAll(), plans: await dbPlansAll(), workouts: await dbWorkoutsAll(), reviews: await dbReviewsAll(), strengthChecks: strengthLocal(), woLists: getWoLists(),
+    activities: (await dbAll()).filter(a => !(tomb.activities && tomb.activities[a.id])),
+    plans: await dbPlansAll(),
+    workouts: (await dbWorkoutsAll()).filter(w => !(tomb.workouts && tomb.workouts[w.id])),
+    tombstones: tomb,
+    reviews: await dbReviewsAll(), strengthChecks: strengthLocal(), woLists: getWoLists(),
     ftp: localStorage.getItem("ridelog.ftp"),
     ftpHistory: getHist("ridelog.ftpHistory"), weightHistory: getHist("ridelog.weightHistory")
   };
@@ -3174,10 +3198,21 @@ async function applyPayload(data) {
   if (!data || !Array.isArray(data.activities)) throw new Error("形式が違います");
   syncApplying = true;
   try {
+    // 墓石（削除記録）を先に取り込む（同じIDでは早い方を残す）
+    if (data.tombstones && typeof data.tombstones === "object") {
+      const t = getTombstones();
+      for (const kind of ["activities", "workouts"]) {
+        const inc = data.tombstones[kind] || {};
+        const mine = t[kind] || (t[kind] = {});
+        for (const id of Object.keys(inc)) if (!mine[id] || inc[id] < mine[id]) mine[id] = inc[id];
+      }
+      localStorage.setItem("ridelog.tombstones", JSON.stringify(t));
+    }
     let added = 0;
     const localById = {};
     (await dbAll()).forEach(x => localById[x.id] = x);
     for (const item of data.activities) {
+      if (isTombstoned("activities", item.id)) continue;
       const local = localById[item.id];
       if (!local) { await dbPut(item); added++; }
       else {
@@ -3193,7 +3228,12 @@ async function applyPayload(data) {
     }
     let extra = "";
     if (Array.isArray(data.plans)) { for (const p of data.plans) await dbPlanPut(p); extra += "・計画 " + data.plans.length + "件"; }
-    if (Array.isArray(data.workouts)) { for (const w of data.workouts) await dbWorkoutPut(w); extra += "・ワークアウト " + data.workouts.length + "件"; }
+    if (Array.isArray(data.workouts)) { let wn = 0; for (const w of data.workouts) { if (isTombstoned("workouts", w.id)) continue; await dbWorkoutPut(w); wn++; } extra += "・ワークアウト " + wn + "件"; }
+    // 墓石にある手元の項目を削除する（他端末での削除を反映）
+    let deletedHere = 0;
+    for (const x of (await dbAll())) if (isTombstoned("activities", x.id)) { await dbDel(x.id); deletedHere++; }
+    for (const x of (await dbWorkoutsAll())) if (isTombstoned("workouts", x.id)) { await dbWorkoutDel(x.id); deletedHere++; }
+    if (deletedHere) extra += "・削除反映 " + deletedHere + "件";
     if (Array.isArray(data.reviews)) {
       // レビューの正本は窓口のレビューファイル（fetchReviews）だけ。同期・バックアップ経由では
       // 「まだ持っていない日」を補うだけにして、既存のレビューは決して上書きしない。
@@ -4663,7 +4703,7 @@ async function dbWorkoutPut(w) {
     rq.onsuccess = () => { markSyncDirty(); res(); }; rq.onerror = () => rej(rq.error);
   });
 }
-async function dbWorkoutDel(id) {
+async function dbWorkoutDel(id) { addTombstone("workouts", id);
   const db = await openDb();
   return new Promise((res, rej) => {
     const rq = db.transaction("workouts", "readwrite").objectStore("workouts").delete(id);
