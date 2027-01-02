@@ -167,7 +167,7 @@
 </head>
 <body>
 <header>
-  <h1>🚴 RideLog</h1><span class="ver">v7.2.4（Bluetooth利用可否の事前表示）</span>
+  <h1>🚴 RideLog</h1><span class="ver">v7.2.5（デバイス選択の形式を変えて順に試行）</span>
 </header>
 <nav id="tabbar">
   <button data-nav="home" class="on">🏠 ホーム</button>
@@ -2759,17 +2759,27 @@ async function bleAttachTrainer(dev) {
     } catch (e) { bleLog("Cycling Power サービスは見つかりませんでした"); }
   } catch (e) { bleLog("接続に失敗しました: " + bleErr(e)); }
 }
+const BLE_UUID_STR = { ftms: "00001826-0000-1000-8000-00805f9b34fb", cps: "00001818-0000-1000-8000-00805f9b34fb", hr: "0000180d-0000-1000-8000-00805f9b34fb", devinfo: "0000180a-0000-1000-8000-00805f9b34fb" };
+async function bleRequestDevice(label, attempts) {
+  // ブラウザ実装差（特に Bluefy）で弾かれる形式があるため、形式を変えて順に試す
+  let lastErr = null;
+  for (let i = 0; i < attempts.length; i++) {
+    try { const dev = await navigator.bluetooth.requestDevice(attempts[i].opts); bleLog(label + "の選択形式 " + (i + 1) + "（" + attempts[i].name + "）で成功"); return dev; }
+    catch (e) { lastErr = e; bleLog(label + "の選択形式 " + (i + 1) + "（" + attempts[i].name + "）が失敗: " + bleErr(e)); }
+  }
+  throw lastErr;
+}
 async function bleConnectTrainer() {
   if (!navigator.bluetooth) { bleLog("このブラウザは Web Bluetooth に対応していません（Android／PCの Chrome、iPad／iPhoneでは Bluefy ブラウザで開いてください）"); toast("このブラウザでは Bluetooth が使えません"); return; }
-  await bleAvailabilityNote();
   let dev = null;
   try {
-    dev = await navigator.bluetooth.requestDevice({ filters: [{ services: [0x1826] }, { services: [0x1818] }], optionalServices: [0x1826, 0x1818, 0x180d, 0x180a] });
-  } catch (e) {
-    bleLog("デバイス選択に失敗しました: " + bleErr(e) + "（全デバイス表示で再試行します）");
-    try { dev = await navigator.bluetooth.requestDevice({ acceptAllDevices: true, optionalServices: [0x1826, 0x1818, 0x180d, 0x180a] }); }
-    catch (e2) { bleLog("接続に失敗しました: " + bleErr(e2)); return; }
-  }
+    dev = await bleRequestDevice("トレーナー", [
+      { name: "サービス指定（数値）", opts: { filters: [{ services: [0x1826] }, { services: [0x1818] }], optionalServices: [0x1826, 0x1818, 0x180d, 0x180a] } },
+      { name: "サービス指定（文字列UUID）", opts: { filters: [{ services: [BLE_UUID_STR.ftms] }, { services: [BLE_UUID_STR.cps] }], optionalServices: [BLE_UUID_STR.ftms, BLE_UUID_STR.cps, BLE_UUID_STR.hr, BLE_UUID_STR.devinfo] } },
+      { name: "全デバイス（文字列UUID）", opts: { acceptAllDevices: true, optionalServices: [BLE_UUID_STR.ftms, BLE_UUID_STR.cps, BLE_UUID_STR.hr, BLE_UUID_STR.devinfo] } },
+      { name: "全デバイス（指定なし）", opts: { acceptAllDevices: true } }
+    ]);
+  } catch (e) { bleLog("接続に失敗しました: " + bleErr(e)); return; }
   bleLog("デバイスが選択されました: " + (dev.name || "(名前なし)"));
   await bleAttachTrainer(dev);
 }
@@ -2791,15 +2801,15 @@ async function bleAttachHr(dev) {
 }
 async function bleConnectHr() {
   if (!navigator.bluetooth) { bleLog("このブラウザは Web Bluetooth に対応していません（iPad／iPhoneでは Bluefy ブラウザで開いてください）"); toast("このブラウザでは Bluetooth が使えません"); return; }
-  await bleAvailabilityNote();
   let dev = null;
   try {
-    dev = await navigator.bluetooth.requestDevice({ filters: [{ services: [0x180d] }], optionalServices: [0x180d] });
-  } catch (e) {
-    bleLog("心拍計の選択に失敗しました: " + bleErr(e) + "（全デバイス表示で再試行します）");
-    try { dev = await navigator.bluetooth.requestDevice({ acceptAllDevices: true, optionalServices: [0x180d] }); }
-    catch (e2) { bleLog("心拍計の接続に失敗しました: " + bleErr(e2)); return; }
-  }
+    dev = await bleRequestDevice("心拍計", [
+      { name: "サービス指定（数値）", opts: { filters: [{ services: [0x180d] }], optionalServices: [0x180d] } },
+      { name: "サービス指定（文字列UUID）", opts: { filters: [{ services: [BLE_UUID_STR.hr] }], optionalServices: [BLE_UUID_STR.hr] } },
+      { name: "全デバイス（文字列UUID）", opts: { acceptAllDevices: true, optionalServices: [BLE_UUID_STR.hr] } },
+      { name: "全デバイス（指定なし）", opts: { acceptAllDevices: true } }
+    ]);
+  } catch (e) { bleLog("心拍計の接続に失敗しました: " + bleErr(e)); return; }
   await bleAttachHr(dev);
 }
 function bleWithTimeout(p, ms) {
