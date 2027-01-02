@@ -167,7 +167,7 @@
 </head>
 <body>
 <header>
-  <h1>🚴 RideLog</h1><span class="ver">v6.9（W指定ワークアウトとテスト結果の自動計算）</span>
+  <h1>🚴 RideLog</h1><span class="ver">v6.9.1（最後のステップへ飛ぶボタンを追加）</span>
 </header>
 <nav id="tabbar">
   <button data-nav="home" class="on">🏠 ホーム</button>
@@ -491,6 +491,7 @@ Wで指定したステップは絶対値として保存され、FTPを変更し�
         <button id="exPause">一時停止</button>
         <button class="sub" id="exPrev">◀ 前のステップ</button>
         <button class="sub" id="exNextBtn">次のステップ ▶</button>
+        <button class="sub" id="exLastBtn">最後のステップ ⏭</button>
         <button class="sub hidden" id="exFreeMode">slopeに切替</button>
       </div>
       <div class="row" style="margin-top:10px">
@@ -3088,6 +3089,12 @@ $("exPrev").onclick = () => {
   if (exec.free || !exec.steps.length) return;
   if (exec.stepElapsed <= 3 && exec.idx > 0) exec.idx--;
   exec.stepElapsed = 0; execEnterStep(); exec.lastTrendSec = -1; execRender();
+};
+$("exLastBtn").onclick = () => {
+  // 最後のステップ（通常はクールダウン）へ一気に飛ぶ。完遂できない日の切り上げや、ランプテストの終了→クールダウン移行用
+  if (exec.free || !exec.steps.length) return;
+  if (exec.idx >= exec.steps.length - 1) return;
+  exec.idx = exec.steps.length - 1; exec.stepElapsed = 0; execEnterStep(); exec.lastTrendSec = -1; execRender();
 };
 $("exNextBtn").onclick = () => {
   if (exec.free || !exec.steps.length) return;
