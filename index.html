@@ -167,7 +167,7 @@
 </head>
 <body>
 <header>
-  <h1>🚴 RideLog</h1><span class="ver">v6.7.1（自動ペアリングの診断表示と接続方式の改善）</span>
+  <h1>🚴 RideLog</h1><span class="ver">v6.7.2（自動ペアリングが心拍計で止まらないよう制限時間を追加）</span>
 </header>
 <nav id="tabbar">
   <button data-nav="home" class="on">🏠 ホーム</button>
@@ -2686,21 +2686,26 @@ async function bleConnectHr() {
     await bleAttachHr(dev);
   } catch (e) { bleLog("心拍計の接続に失敗しました: " + e.message); }
 }
+function bleWithTimeout(p, ms) {
+  return Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error("タイムアウト")), ms))]);
+}
 async function bleAutoPair() {
   if (!navigator.bluetooth) { bleState.pairNote = "Bluetooth未対応のブラウザです"; return; }
   const notes = [];
-  // 以前に許可したデバイスがあれば、選択ダイアログなしで再接続を試みる（トレーナー・心拍計とも）
+  const note = () => { bleState.pairNote = notes.join(" ／ "); };
+  // 以前に許可したデバイスがあれば、選択ダイアログなしで再接続を試みる（トレーナー・心拍計とも）。
+  // 無言接続が応答しないことがあるため、各試行に10秒の制限を付け、進捗はその都度表示へ反映する
   if (navigator.bluetooth.getDevices) {
     try {
       const devs = await navigator.bluetooth.getDevices();
-      notes.push("許可済みデバイス " + devs.length + "件（" + devs.map(d => d.name || "?").join(", ") + "）");
+      notes.push("許可済みデバイス " + devs.length + "件（" + devs.map(d => d.name || "?").join(", ") + "）"); note();
       const t = !bleState.trainer && devs.find(d => /KICKR|Wahoo/i.test(d.name || ""));
       const h = !bleState.hrDev && devs.find(d => /HRM|Heart|心拍/i.test(d.name || ""));
-      if (t) { try { await bleAttachTrainer(t); notes.push("トレーナー自動接続OK"); } catch (e) { notes.push("トレーナー自動接続失敗: " + e.message); } }
-      if (h && bleState.trainer) { try { await bleAttachHr(h); notes.push("心拍計自動接続OK"); } catch (e) { notes.push("心拍計自動接続失敗: " + e.message); } }
-    } catch (e) { notes.push("getDevices失敗: " + e.message); }
-  } else notes.push("getDevices未対応のブラウザです");
-  bleState.pairNote = notes.join(" ／ ");
+      if (t) { try { await bleWithTimeout(bleAttachTrainer(t), 10000); notes.push("トレーナー自動接続OK"); } catch (e) { notes.push("トレーナー自動接続失敗: " + e.message); } note(); }
+      if (h && bleState.trainer) { try { await bleWithTimeout(bleAttachHr(h), 10000); notes.push("心拍計自動接続OK"); } catch (e) { notes.push("心拍計自動接続失敗: " + e.message + "（選択画面で接続します）"); } note(); }
+      else if (!h && !bleState.hrDev) { notes.push("心拍計が許可済みデバイスに見つかりません"); note(); }
+    } catch (e) { notes.push("getDevices失敗: " + e.message); note(); }
+  } else { notes.push("getDevices未対応のブラウザです"); note(); }
   bleLog("自動ペアリング: " + bleState.pairNote);
   if (!bleState.trainer) { try { await bleConnectTrainer(); } catch (e) {} }
   if (bleState.trainer && !bleState.hrDev) { try { await bleConnectHr(); } catch (e) {} }
