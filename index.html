@@ -167,7 +167,7 @@
 </head>
 <body>
 <header>
-  <h1>🚴 RideLog</h1><span class="ver">v7.0（ワークアウト作成でFTP／MAP基準の切替）</span>
+  <h1>🚴 RideLog</h1><span class="ver">v7.0.1（テスト結果カードを設定先で出し分け）</span>
 </header>
 <nav id="tabbar">
   <button data-nav="home" class="on">🏠 ホーム</button>
@@ -982,15 +982,22 @@ function renderTestCard(a) {
   if (!/ランプ|Ramp|MAP|FTP|テスト|Test/i.test(name)) { el.innerHTML = ""; return; }
   const b60 = bestPowerFromSeries(a, 60), b1200 = bestPowerFromSeries(a, 1200);
   if (!b60 && !b1200) { el.innerHTML = ""; return; }
+  // テストの種類で出すものを分ける：MAPテストではFTPを設定しない（二重基準でFTPは20分走から決めるため）。
+  // FTP目安は参考表示のみ。FTPテストではMAPを設定しない（20分走中の60秒ベストはMAPではないため）
+  const isMapTest = /MAP|ランプ|Ramp/i.test(name);
+  const isFtpTest = /FTP|20分/.test(name);
+  const showMap = b60 && (!isFtpTest || isMapTest);
+  const showFtp = b1200 && (!isMapTest || isFtpTest);
   let html = "<div class='card' style='margin-top:10px'><h3>テスト結果の計算</h3>";
-  if (b60) {
+  if (showMap) {
     const ftpFromMap = Math.round(b60 * 0.75);
     html += "<div class='row'><span>MAP（60秒ベスト）</span><b>" + Math.round(b60) + " W</b></div>";
-    html += "<div class='row'><span>MAPからのFTP目安（×0.75）</span><b>" + ftpFromMap + " W</b></div>";
-    html += "<button class='btn' id='dTestSetMap'>FTPを " + ftpFromMap + "W に設定する</button>";
-    html += "<button class='btn' id='dTestSetMapVal' style='margin-left:6px'>MAPを " + Math.round(b60) + "W に設定する</button>";
+    html += "<button class='btn' id='dTestSetMapVal'>MAPを " + Math.round(b60) + "W に設定する</button>";
+    html += "<div class='row' style='margin-top:8px'><span>MAPからのFTP目安（×0.75）</span><b>" + ftpFromMap + " W</b></div>";
+    if (isMapTest) html += "<div class='meta'>FTPは20分走テストで設定するため、ここでは目安の表示だけにしています。</div>";
+    else html += "<button class='btn' id='dTestSetMap'>FTPを " + ftpFromMap + "W に設定する</button>";
   }
-  if (b1200) {
+  if (showFtp) {
     const ftp20 = Math.round(b1200 * 0.95);
     html += "<div class='row' style='margin-top:8px'><span>20分ベスト平均</span><b>" + Math.round(b1200) + " W</b></div>";
     html += "<div class='row'><span>FTP候補（20分平均 × 0.95）</span><b>" + ftp20 + " W</b></div>";
