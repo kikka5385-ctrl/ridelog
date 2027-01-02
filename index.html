@@ -167,7 +167,7 @@
 </head>
 <body>
 <header>
-  <h1>🚴 RideLog</h1><span class="ver">v6.7（削除が他端末にも伝わるよう同期を修正）</span>
+  <h1>🚴 RideLog</h1><span class="ver">v6.7.1（自動ペアリングの診断表示と接続方式の改善）</span>
 </header>
 <nav id="tabbar">
   <button data-nav="home" class="on">🏠 ホーム</button>
@@ -2603,6 +2603,12 @@ function onHrData(ev) {
   bleState.hrVal = (flags & 0x01) ? v.getUint16(1, true) : v.getUint8(1);
   bleShow();
 }
+async function bleGattConnect(dev) {
+  if (dev.watchAdvertisements) { try { await dev.watchAdvertisements(); } catch (e) {} }
+  const server = await dev.gatt.connect();
+  if (dev.unwatchAdvertisements) { try { dev.unwatchAdvertisements(); } catch (e) {} }
+  return server;
+}
 async function bleAttachTrainer(dev) {
   try {
     bleLog("トレーナーに接続します: " + (dev.name || "(名前なし)"));
@@ -2611,7 +2617,7 @@ async function bleAttachTrainer(dev) {
       bleState.trainer = null; bleState.ctrl = null; bleState.ftms = false;
       $("bleErgBtn").disabled = true; $("bleTrainerName").textContent = "未接続"; $("bleTrainerOffBtn").disabled = true;
     });
-    const server = await dev.gatt.connect();
+    const server = await bleGattConnect(dev);
     bleState.trainer = dev;
     $("bleTrainerName").textContent = dev.name || "接続済み";
     $("bleTrainerOffBtn").disabled = false;
@@ -2662,7 +2668,7 @@ async function bleAttachHr(dev) {
   try {
     bleLog("心拍計に接続します: " + (dev.name || "(名前なし)"));
     dev.addEventListener("gattserverdisconnected", () => { bleLog("心拍計との接続が切れました"); bleState.hrDev = null; $("bleHrName").textContent = "未接続"; $("bleHrOffBtn").disabled = true; });
-    const server = await dev.gatt.connect();
+    const server = await bleGattConnect(dev);
     bleState.hrDev = dev;
     $("bleHrName").textContent = dev.name || "接続済み";
     $("bleHrOffBtn").disabled = false;
@@ -2681,17 +2687,21 @@ async function bleConnectHr() {
   } catch (e) { bleLog("心拍計の接続に失敗しました: " + e.message); }
 }
 async function bleAutoPair() {
-  if (!navigator.bluetooth) return;
+  if (!navigator.bluetooth) { bleState.pairNote = "Bluetooth未対応のブラウザです"; return; }
+  const notes = [];
   // 以前に許可したデバイスがあれば、選択ダイアログなしで再接続を試みる（トレーナー・心拍計とも）
   if (navigator.bluetooth.getDevices) {
     try {
       const devs = await navigator.bluetooth.getDevices();
+      notes.push("許可済みデバイス " + devs.length + "件（" + devs.map(d => d.name || "?").join(", ") + "）");
       const t = !bleState.trainer && devs.find(d => /KICKR|Wahoo/i.test(d.name || ""));
       const h = !bleState.hrDev && devs.find(d => /HRM|Heart|心拍/i.test(d.name || ""));
-      if (t) { try { await bleAttachTrainer(t); } catch (e) {} }
-      if (h && bleState.trainer) { try { await bleAttachHr(h); } catch (e) {} }
-    } catch (e) {}
-  }
+      if (t) { try { await bleAttachTrainer(t); notes.push("トレーナー自動接続OK"); } catch (e) { notes.push("トレーナー自動接続失敗: " + e.message); } }
+      if (h && bleState.trainer) { try { await bleAttachHr(h); notes.push("心拍計自動接続OK"); } catch (e) { notes.push("心拍計自動接続失敗: " + e.message); } }
+    } catch (e) { notes.push("getDevices失敗: " + e.message); }
+  } else notes.push("getDevices未対応のブラウザです");
+  bleState.pairNote = notes.join(" ／ ");
+  bleLog("自動ペアリング: " + bleState.pairNote);
   if (!bleState.trainer) { try { await bleConnectTrainer(); } catch (e) {} }
   if (bleState.trainer && !bleState.hrDev) { try { await bleConnectHr(); } catch (e) {} }
 }
@@ -2828,7 +2838,8 @@ function execOpen(opts) {
 }
 function execSetupRender() {
   $("execConn").textContent = (bleState.trainer ? "トレーナー: " + (bleState.trainer.name || "接続済み") + (bleState.ftms ? "（FTMS制御可）" : "（FTMSなし）") : "トレーナー: 未接続")
-    + "　／　" + (bleState.hrDev ? "心拍計: " + (bleState.hrDev.name || "接続済み") : "心拍計: 未接続");
+    + "　／　" + (bleState.hrDev ? "心拍計: " + (bleState.hrDev.name || "接続済み") : "心拍計: 未接続")
+    + (bleState.pairNote ? "\n自動ペアリング: " + bleState.pairNote : "");
   $("execLive").textContent = "パワー " + (bleState.power == null ? "--" : bleState.power + "W") + " ／ ケイデンス " + (bleState.cad == null ? "--" : bleState.cad + "rpm") + " ／ 心拍 " + (bleState.hrVal == null ? "--" : bleState.hrVal + "bpm");
 }
 async function execWake() { try { if (navigator.wakeLock) exec.wakeLock = await navigator.wakeLock.request("screen"); } catch (e) {} }
