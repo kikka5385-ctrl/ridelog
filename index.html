@@ -167,7 +167,7 @@
 </head>
 <body>
 <header>
-  <h1>🚴 RideLog</h1><span class="ver">v6.9.1（最後のステップへ飛ぶボタンを追加）</span>
+  <h1>🚴 RideLog</h1><span class="ver">v6.9.3（平均カードの判定をステップランプ方式に修正）</span>
 </header>
 <nav id="tabbar">
   <button data-nav="home" class="on">🏠 ホーム</button>
@@ -482,6 +482,7 @@ Wで指定したステップは絶対値として保存され、FTPを変更し�
         <div class="exec-card"><div class="k">心拍</div><div class="v"><span id="exHr">--</span><span class="u">bpm</span></div></div>
         <div class="exec-card"><div class="k">ステップ残り</div><div class="v" id="exStepRemain" style="font-size:28px">--:--</div></div>
         <div class="exec-card"><div class="k">経過時間</div><div class="v" id="exElapsed" style="font-size:28px">0:00</div></div>
+        <div class="exec-card" id="exAvgCard" style="display:none"><div class="k" id="exAvgLabel">区間平均</div><div class="v"><span id="exAvg">--</span><span class="u">W</span></div></div>
       </div>
       <div class="exec-step">ステップ <b id="exStepName">-</b></div>
       <div class="exec-next" id="exNextBig">次: -</div>
@@ -2839,7 +2840,7 @@ $("icuPostBtn").onclick = async () => {
 };
 
 /* ================= ワークアウト実施（v6.0） ================= */
-const exec = { open: false, running: false, paused: false, done: false, title: "", steps: [], planDate: null, fromPage: "workouts", free: false, freeMode: "erg", idx: 0, stepElapsed: 0, totalElapsed: 0, samples: [], startUnix: 0, intensity: 1, gradient: 0, lastSentKey: "", lastTick: 0, lastSampleSec: -1, timer: null, setupTimer: null, wakeLock: null, savedId: null, dist0: null };
+const exec = { open: false, running: false, paused: false, done: false, title: "", steps: [], planDate: null, fromPage: "workouts", free: false, freeMode: "erg", idx: 0, stepElapsed: 0, totalElapsed: 0, samples: [], startUnix: 0, intensity: 1, gradient: 0, lastSentKey: "", lastTick: 0, lastSampleSec: -1, timer: null, setupTimer: null, wakeLock: null, savedId: null, dist0: null, stepSampleStart: 0 };
 let bleCtrlChain = Promise.resolve();
 function bleSend(bytes) { bleCtrlChain = bleCtrlChain.then(() => bleCtrlWrite(bytes)).catch(() => {}); return bleCtrlChain; }
 function execStepTarget(step, tIn) {
@@ -2867,6 +2868,7 @@ function execApplyControl(force) {
   }
 }
 function execEnterStep() {
+  exec.stepSampleStart = exec.samples.length;
   const step = execCurStep();
   if (step && step.mode === "slope") exec.gradient = step.gradient != null ? step.gradient : 0;
   exec.lastSentKey = "";
@@ -2955,6 +2957,17 @@ function execToFreeSlope() {
   execRender();
 }
 function execElapsedInSteps() { let s = exec.stepElapsed; for (let i = 0; i < exec.idx; i++) s += exec.steps[i].sec; return s; }
+function execInStepRamp() {
+  // 「1m 100W／1m 120W／…」のような、短い一定ステップが単調に増えていく並び（ステップランプ）の中にいるか。
+  // MAPテストはこの書き方のため、範囲ランプではなくこちらで判定する
+  if (exec.free || !exec.steps.length) return false;
+  const st = exec.steps[exec.idx];
+  if (!st || st.from != null || st.sec > 120) return false;
+  let start = exec.idx, end = exec.idx;
+  while (start > 0) { const a = exec.steps[start - 1], b = exec.steps[start]; if (a.from == null && a.sec <= 120 && a.watts < b.watts) start--; else break; }
+  while (end < exec.steps.length - 1) { const a = exec.steps[end], b = exec.steps[end + 1]; if (b.from == null && b.sec <= 120 && b.watts > a.watts) end++; else break; }
+  return (end - start + 1) >= 3;
+}
 function execRender() {
   const step = execCurStep();
   const t = step ? execStepTarget(step, exec.stepElapsed) : null;
@@ -2964,6 +2977,27 @@ function execRender() {
   $("exHr").textContent = bleState.hrVal == null ? "--" : bleState.hrVal;
   $("exCad").textContent = bleState.cad == null ? "--" : bleState.cad;
   $("exElapsed").textContent = fmtDur(Math.floor(exec.totalElapsed));
+  // テスト用の平均パワーカード：ランプ区間では直近1分の平均、長い一定区間（20分計測など）では区間の平均
+  {
+    const st = execCurStep();
+    let avg = null, label = "";
+    if (!exec.free && st && exec.samples.length) {
+      let from = -1;
+      if (st.from != null) { if (st.sec >= 600) { label = "直近1分 平均"; from = Math.max(0, exec.samples.length - 60); } }
+      else if (execInStepRamp()) { label = "直近1分 平均"; from = Math.max(0, exec.samples.length - 60); }
+      else if (st.sec >= 600) { label = "区間平均"; from = exec.stepSampleStart || 0; }
+      if (from >= 0) {
+        let s = 0, n = 0;
+        for (let i = from; i < exec.samples.length; i++) { const v = exec.samples[i].power; if (v != null) { s += v; n++; } }
+        if (n >= 5) avg = Math.round(s / n);
+      }
+    }
+    const card = $("exAvgCard");
+    if (card) {
+      card.style.display = avg != null ? "" : "none";
+      if (avg != null) { $("exAvgLabel").textContent = label; $("exAvg").textContent = avg; }
+    }
+  }
   const tsec = Math.floor(exec.totalElapsed);
   if (tsec !== exec.lastTrendSec) { exec.lastTrendSec = tsec; drawExecCombo(); }
   $("execBanner").textContent = !bleState.trainer ? "トレーナーとの接続が切れています（記録は続けています）" : "";
