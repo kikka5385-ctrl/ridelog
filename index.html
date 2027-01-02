@@ -150,7 +150,7 @@
 </head>
 <body>
 <header>
-  <h1>🚴 RideLog</h1><span class="ver">v6.2（削除時にintervals／Stravaからも削除可能に）</span>
+  <h1>🚴 RideLog</h1><span class="ver">v6.3（削除結果をダイアログで全文表示）</span>
 </header>
 <nav id="tabbar">
   <button data-nav="home" class="on">🏠 ホーム</button>
@@ -1619,7 +1619,8 @@ $("delBtn").onclick = async () => {
   }
   await dbDel(currentId); currentId = null;
   showPage(lastPage, { replace: true });
-  toast("削除しました" + (remote.length ? "（" + remote.join("／") + "）" : ""));
+  if (remote.length) alert("削除しました\n" + remote.join("\n"));
+  else toast("削除しました");
   renderList();
 };
 
