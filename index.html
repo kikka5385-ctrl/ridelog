@@ -150,7 +150,7 @@
 </head>
 <body>
 <header>
-  <h1>🚴 RideLog</h1><span class="ver">v5.14（累積時間グラフのラベルに時間も表示）</span>
+  <h1>🚴 RideLog</h1><span class="ver">v5.15（実行機能の検証：Bluetooth接続テストとintervals送信テスト）</span>
 </header>
 <nav id="tabbar">
   <button data-nav="home" class="on">🏠 ホーム</button>
@@ -523,6 +523,42 @@
       <button class="sub" id="tdResendBtn">TrainerDay未共有を再送</button>
     </div>
     <div class="meta" style="margin-top:4px">カレンダーに配置したワークアウトは、窓口経由で TrainerDay にも共有されます（窓口側に TrainerDay の API キー設定が必要です）。</div>
+  </div>
+  <div class="card">
+    <h2>実行機能の検証（Bluetooth・アップロード）</h2>
+    <div class="meta">ワークアウト実行機能（第1段階）の実機検証用です。AndroidスマホかPCの Chrome で開いてください（iPad・iPhoneのブラウザは Bluetooth に対応していません）。トレーナーと心拍計の電源を入れてから接続してください。</div>
+    <div class="row" style="margin-top:8px">
+      <button id="bleTrainerBtn">トレーナーに接続</button>
+      <button class="sub" id="bleTrainerOffBtn" disabled>切断</button>
+      <span class="meta" id="bleTrainerName">未接続</span>
+    </div>
+    <div class="row" style="margin-top:6px">
+      <button id="bleHrBtn">心拍計に接続</button>
+      <button class="sub" id="bleHrOffBtn" disabled>切断</button>
+      <span class="meta" id="bleHrName">未接続</span>
+    </div>
+    <div class="row" style="margin-top:8px; gap:16px">
+      <span style="font-size:20px">パワー <b id="blePower">--</b> W</span>
+      <span style="font-size:20px">ケイデンス <b id="bleCad">--</b> rpm</span>
+      <span style="font-size:20px">速度 <b id="bleSpeed">--</b> km/h</span>
+      <span style="font-size:20px">心拍 <b id="bleHrVal">--</b> bpm</span>
+    </div>
+    <div class="row" style="margin-top:8px">
+      <button id="bleErgBtn" disabled>ERGテスト（100Wを10秒）</button>
+      <span class="meta">トレーナーに FTMS があり接続できているときだけ押せます。ペダルを軽く回しながら押してください。終わると自動で停止します。</span>
+    </div>
+    <div class="row" style="margin-top:8px">
+      <button class="sub" id="bleCopyBtn">結果をコピー</button>
+      <button class="sub" id="bleClearBtn">ログを消す</button>
+    </div>
+    <pre id="bleLog" style="white-space:pre-wrap; font-size:12px; background:#f6f6f8; padding:8px; border-radius:8px; max-height:260px; overflow:auto; margin-top:8px"></pre>
+    <h2 style="margin-top:16px">intervals.icu 送信テスト</h2>
+    <div class="meta">FITファイルを1つ選んで「送信テスト」を押すと、このブラウザから intervals.icu へ直接アップロードできるかを試します。既に intervals.icu にあるファイルを選べば、公式Cookbookの記載ではハッシュで重複チェックされ、新しいアクティビティは作られません。上の欄で保存したAPIキーを使います。</div>
+    <div class="row" style="margin-top:8px">
+      <input type="file" id="icuPostFile" accept=".fit,.tcx,.gpx,.gz,.zip">
+      <button id="icuPostBtn">送信テスト</button>
+    </div>
+    <div class="meta" id="icuPostStatus" style="margin-top:6px"></div>
   </div>
   <div class="card">
     <h2>データの全消去</h2>
@@ -2319,6 +2355,199 @@ async function importFromIntervals(manual) {
 $("icuImportBtn").onclick = () => importFromIntervals(true);
 $("icuAutoChk").checked = localStorage.getItem("ridelog.icuAutoImport") !== "0";
 $("icuAutoChk").onchange = e => localStorage.setItem("ridelog.icuAutoImport", e.target.checked ? "1" : "0");
+
+/* ================= 実行機能の検証（Bluetooth接続テスト・intervals送信テスト） ================= */
+const bleState = { trainer: null, hrDev: null, ftms: false, ctrl: null, services: [], power: null, cad: null, speed: null, hrVal: null, ergResult: "", postResult: "", lastCrank: null };
+function bleLog(msg) { const el = $("bleLog"); if (!el) return; el.textContent += "[" + new Date().toLocaleTimeString("ja-JP") + "] " + msg + "\n"; el.scrollTop = el.scrollHeight; }
+function bleShow() {
+  $("blePower").textContent = bleState.power == null ? "--" : bleState.power;
+  $("bleCad").textContent = bleState.cad == null ? "--" : bleState.cad;
+  $("bleSpeed").textContent = bleState.speed == null ? "--" : bleState.speed;
+  $("bleHrVal").textContent = bleState.hrVal == null ? "--" : bleState.hrVal;
+}
+let bleCtrlWaiter = null;
+function onBleCtrlInd(ev) {
+  const v = ev.target.value;
+  const b = Array.from(new Uint8Array(v.buffer, v.byteOffset, v.byteLength));
+  bleLog("制御応答: " + b.map(x => x.toString(16).padStart(2, "0")).join(" "));
+  if (b[0] === 0x80 && bleCtrlWaiter) { const w = bleCtrlWaiter; bleCtrlWaiter = null; w.resolve(b[2]); }
+}
+function bleCtrlWrite(bytes) {
+  return new Promise((resolve, reject) => {
+    if (!bleState.ctrl) { reject(new Error("制御先がありません")); return; }
+    const to = setTimeout(() => { bleCtrlWaiter = null; reject(new Error("応答がタイムアウトしました")); }, 4000);
+    bleCtrlWaiter = { resolve: v => { clearTimeout(to); resolve(v); } };
+    bleState.ctrl.writeValue(new Uint8Array(bytes)).catch(e => { clearTimeout(to); bleCtrlWaiter = null; reject(e); });
+  });
+}
+function onBikeData(ev) {
+  const v = ev.target.value; let o = 0;
+  const flags = v.getUint16(o, true); o += 2;
+  if (!(flags & 0x0001)) { bleState.speed = Math.round(v.getUint16(o, true) / 100 * 10) / 10; o += 2; }
+  if (flags & 0x0002) o += 2;
+  if (flags & 0x0004) { bleState.cad = Math.round(v.getUint16(o, true) / 2); o += 2; }
+  if (flags & 0x0008) o += 2;
+  if (flags & 0x0010) o += 3;
+  if (flags & 0x0020) o += 2;
+  if (flags & 0x0040) { bleState.power = v.getInt16(o, true); o += 2; }
+  if (flags & 0x0080) o += 5;
+  if (flags & 0x0100) { bleState.hrVal = v.getUint8(o); o += 1; }
+  bleShow();
+}
+function onCpsData(ev) {
+  const v = ev.target.value; let o = 0;
+  const flags = v.getUint16(o, true); o += 2;
+  bleState.power = v.getInt16(o, true); o += 2;
+  if (flags & 0x0001) o += 2;
+  if (flags & 0x0004) o += 2;
+  if (flags & 0x0010) o += 6;
+  if (flags & 0x0020) {
+    const revs = v.getUint16(o, true); const tm = v.getUint16(o + 2, true); o += 4;
+    if (bleState.lastCrank) {
+      const dr = (revs - bleState.lastCrank.revs) & 0xffff;
+      const dt = ((tm - bleState.lastCrank.tm) & 0xffff) / 1024;
+      if (dt > 0 && dr < 100) bleState.cad = Math.round(dr / dt * 60);
+    }
+    bleState.lastCrank = { revs: revs, tm: tm };
+  }
+  bleShow();
+}
+function onHrData(ev) {
+  const v = ev.target.value;
+  const flags = v.getUint8(0);
+  bleState.hrVal = (flags & 0x01) ? v.getUint16(1, true) : v.getUint8(1);
+  bleShow();
+}
+async function bleConnectTrainer() {
+  if (!navigator.bluetooth) { bleLog("このブラウザは Web Bluetooth に対応していません（Android／PCの Chrome で開いてください）"); toast("このブラウザでは Bluetooth が使えません"); return; }
+  try {
+    const dev = await navigator.bluetooth.requestDevice({ filters: [{ services: [0x1826] }, { services: [0x1818] }], optionalServices: [0x1826, 0x1818, 0x180d, 0x180a] });
+    bleLog("選択された機器: " + (dev.name || "(名前なし)"));
+    dev.addEventListener("gattserverdisconnected", () => {
+      bleLog("トレーナーとの接続が切れました");
+      bleState.trainer = null; bleState.ctrl = null; bleState.ftms = false;
+      $("bleErgBtn").disabled = true; $("bleTrainerName").textContent = "未接続"; $("bleTrainerOffBtn").disabled = true;
+    });
+    const server = await dev.gatt.connect();
+    bleState.trainer = dev;
+    $("bleTrainerName").textContent = dev.name || "接続済み";
+    $("bleTrainerOffBtn").disabled = false;
+    const services = await server.getPrimaryServices();
+    bleState.services = services.map(s => s.uuid);
+    bleLog("見つかったサービス: " + bleState.services.join(", "));
+    try {
+      const svc = await server.getPrimaryService(0x1826);
+      bleState.ftms = true;
+      bleLog("FTMS (0x1826) がありました");
+      try {
+        const feat = await (await svc.getCharacteristic(0x2acc)).readValue();
+        const fb = Array.from(new Uint8Array(feat.buffer, feat.byteOffset, feat.byteLength));
+        bleLog("FTMS機能フラグ: " + fb.map(x => x.toString(16).padStart(2, "0")).join(" "));
+        if (fb.length >= 8) {
+          const tgt = (fb[4] | (fb[5] << 8) | (fb[6] << 16) | (fb[7] << 24)) >>> 0;
+          bleLog("目標設定: 速度" + (tgt & 1 ? "可" : "不可") + " / 勾配" + (tgt & 2 ? "可" : "不可") + " / 抵抗" + (tgt & 4 ? "可" : "不可") + " / パワー" + (tgt & 8 ? "可" : "不可"));
+        }
+      } catch (e) { bleLog("機能フラグは読めませんでした: " + e.message); }
+      const ctrl = await svc.getCharacteristic(0x2ad9);
+      await ctrl.startNotifications();
+      ctrl.addEventListener("characteristicvaluechanged", onBleCtrlInd);
+      bleState.ctrl = ctrl;
+      $("bleErgBtn").disabled = false;
+      bleLog("制御ポイント (0x2ad9) の準備ができました。ERGテストが押せます");
+      const bd = await svc.getCharacteristic(0x2ad2);
+      await bd.startNotifications();
+      bd.addEventListener("characteristicvaluechanged", onBikeData);
+      bleLog("Indoor Bike Data (0x2ad2) の受信を開始しました");
+    } catch (e) { bleLog("FTMS は見つかりませんでした: " + e.message); }
+    try {
+      const svc2 = await server.getPrimaryService(0x1818);
+      const meas = await svc2.getCharacteristic(0x2a63);
+      await meas.startNotifications();
+      meas.addEventListener("characteristicvaluechanged", onCpsData);
+      bleLog("Cycling Power (0x1818) の受信を開始しました");
+    } catch (e) { bleLog("Cycling Power サービスは見つかりませんでした"); }
+  } catch (e) { bleLog("接続に失敗しました: " + e.message); }
+}
+async function bleConnectHr() {
+  if (!navigator.bluetooth) { bleLog("このブラウザは Web Bluetooth に対応していません"); toast("このブラウザでは Bluetooth が使えません"); return; }
+  try {
+    const dev = await navigator.bluetooth.requestDevice({ filters: [{ services: [0x180d] }], optionalServices: [0x180d] });
+    bleLog("選択された心拍計: " + (dev.name || "(名前なし)"));
+    dev.addEventListener("gattserverdisconnected", () => { bleLog("心拍計との接続が切れました"); bleState.hrDev = null; $("bleHrName").textContent = "未接続"; $("bleHrOffBtn").disabled = true; });
+    const server = await dev.gatt.connect();
+    bleState.hrDev = dev;
+    $("bleHrName").textContent = dev.name || "接続済み";
+    $("bleHrOffBtn").disabled = false;
+    const svc = await server.getPrimaryService(0x180d);
+    const ch = await svc.getCharacteristic(0x2a37);
+    await ch.startNotifications();
+    ch.addEventListener("characteristicvaluechanged", onHrData);
+    bleLog("心拍の受信を開始しました");
+  } catch (e) { bleLog("心拍計の接続に失敗しました: " + e.message); }
+}
+async function bleErgTest() {
+  const btn = $("bleErgBtn"); btn.disabled = true;
+  try {
+    let r = await bleCtrlWrite([0x00]); bleLog("制御リクエスト (Request Control) の結果コード: " + r + "（1=成功）");
+    r = await bleCtrlWrite([0x07]); bleLog("開始 (Start) の結果コード: " + r);
+    r = await bleCtrlWrite([0x05, 100, 0]); bleLog("目標パワー 100W 設定の結果コード: " + r);
+    bleState.ergResult = "100Wを送信し、結果コード " + r + " が返りました（1=成功）";
+    bleLog("10秒間、100Wを維持します…");
+    await new Promise(res => setTimeout(res, 10000));
+    bleLog("10秒経ちました。停止します");
+  } catch (e) {
+    bleState.ergResult = "失敗: " + e.message;
+    bleLog("ERGテストに失敗しました: " + e.message);
+  } finally {
+    try { const r2 = await bleCtrlWrite([0x08, 0x01]); bleLog("停止 (Stop) の結果コード: " + r2); } catch (e) { bleLog("停止の送信でエラー: " + e.message); }
+    try { await bleCtrlWrite([0x01]); } catch (e) { /* リセットへの応答は機種により無い */ }
+    btn.disabled = false;
+  }
+}
+function bleSummaryText() {
+  return ["【RideLog 実行機能の検証結果】",
+    "日時: " + new Date().toLocaleString("ja-JP"),
+    "トレーナー: " + (bleState.trainer ? (bleState.trainer.name || "接続済み") : "未接続"),
+    "見つかったサービス: " + (bleState.services.join(", ") || "-"),
+    "FTMS: " + (bleState.ftms ? "あり（制御ポイント接続済み）" : "なし／未接続"),
+    "ライブ値: パワー " + (bleState.power == null ? "-" : bleState.power + "W") + " / ケイデンス " + (bleState.cad == null ? "-" : bleState.cad + "rpm") + " / 速度 " + (bleState.speed == null ? "-" : bleState.speed + "km/h") + " / 心拍 " + (bleState.hrVal == null ? "-" : bleState.hrVal + "bpm"),
+    "ERGテスト: " + (bleState.ergResult || "未実施"),
+    "心拍計: " + (bleState.hrDev ? (bleState.hrDev.name || "接続済み") : "未接続"),
+    "intervals送信テスト: " + (bleState.postResult || "未実施")].join("\n");
+}
+$("bleTrainerBtn").onclick = bleConnectTrainer;
+$("bleHrBtn").onclick = bleConnectHr;
+$("bleErgBtn").onclick = bleErgTest;
+$("bleTrainerOffBtn").onclick = () => { if (bleState.trainer && bleState.trainer.gatt) bleState.trainer.gatt.disconnect(); };
+$("bleHrOffBtn").onclick = () => { if (bleState.hrDev && bleState.hrDev.gatt) bleState.hrDev.gatt.disconnect(); };
+$("bleClearBtn").onclick = () => { $("bleLog").textContent = ""; };
+$("bleCopyBtn").onclick = async () => {
+  const text = bleSummaryText() + "\n--- ログ ---\n" + $("bleLog").textContent;
+  try { await navigator.clipboard.writeText(text); toast("結果をコピーしました"); }
+  catch (e) { toast("コピーできませんでした。ログのスクリーンショットでも構いません"); }
+};
+if (!navigator.bluetooth) bleLog("注意：このブラウザでは Bluetooth が使えません（Android／PCの Chrome で開いてください）");
+else bleLog("検証の準備ができています。トレーナーの電源を入れて「トレーナーに接続」を押してください");
+
+$("icuPostBtn").onclick = async () => {
+  const key = getIntervalsKey();
+  if (!key) { toast("先にAPIキーを保存してください"); return; }
+  const f = $("icuPostFile").files[0];
+  if (!f) { toast("FITファイルを選んでください"); return; }
+  const st = $("icuPostStatus");
+  st.textContent = "送信中…（" + f.name + "、" + f.size + " バイト）";
+  try {
+    const fd = new FormData(); fd.append("file", f, f.name);
+    const res = await fetch("https://intervals.icu/api/v1/athlete/0/activities", { method: "POST", headers: icuAuth(), body: fd });
+    const text = await res.text();
+    bleState.postResult = "HTTP " + res.status + " " + text.slice(0, 200);
+    st.textContent = "結果：HTTP " + res.status + " " + text.slice(0, 300) + (res.ok ? " → ブラウザから直接アップロードできました" : "");
+    if (res.ok) toast("送信テスト成功（HTTP " + res.status + "）");
+  } catch (e) {
+    bleState.postResult = "送信失敗: " + e.message;
+    st.textContent = "送信できませんでした（" + e.message + "）。ブラウザから直接は送れない可能性が高いです";
+  }
+};
 if (getIntervalsKey() && localStorage.getItem("ridelog.icuAutoImport") !== "0") {
   const lastRun = localStorage.getItem("ridelog.icuImportLastRun");
   if (!lastRun || Date.now() - new Date(lastRun).getTime() > 3600000) setTimeout(() => importFromIntervals(false), 2500);
