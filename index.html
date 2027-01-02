@@ -150,7 +150,7 @@
 </head>
 <body>
 <header>
-  <h1>🚴 RideLog</h1><span class="ver">v5.15（実行機能の検証：Bluetooth接続テストとintervals送信テスト）</span>
+  <h1>🚴 RideLog</h1><span class="ver">v5.16（送信テストを3段階診断に・FTMSフラグ表示を修正）</span>
 </header>
 <nav id="tabbar">
   <button data-nav="home" class="on">🏠 ホーム</button>
@@ -2445,7 +2445,7 @@ async function bleConnectTrainer() {
         bleLog("FTMS機能フラグ: " + fb.map(x => x.toString(16).padStart(2, "0")).join(" "));
         if (fb.length >= 8) {
           const tgt = (fb[4] | (fb[5] << 8) | (fb[6] << 16) | (fb[7] << 24)) >>> 0;
-          bleLog("目標設定: 速度" + (tgt & 1 ? "可" : "不可") + " / 勾配" + (tgt & 2 ? "可" : "不可") + " / 抵抗" + (tgt & 4 ? "可" : "不可") + " / パワー" + (tgt & 8 ? "可" : "不可"));
+          bleLog("目標設定: 速度" + (tgt & 1 ? "可" : "不可") + " / 勾配設定" + (tgt & 2 ? "可" : "不可") + " / 抵抗" + (tgt & 4 ? "可" : "不可") + " / パワー" + (tgt & 8 ? "可" : "不可") + " / 心拍" + (tgt & 16 ? "可" : "不可") + " / 勾配シミュレーション" + (tgt & 8192 ? "可" : "不可"));
         }
       } catch (e) { bleLog("機能フラグは読めませんでした: " + e.message); }
       const ctrl = await svc.getCharacteristic(0x2ad9);
@@ -2535,18 +2535,30 @@ $("icuPostBtn").onclick = async () => {
   const f = $("icuPostFile").files[0];
   if (!f) { toast("FITファイルを選んでください"); return; }
   const st = $("icuPostStatus");
-  st.textContent = "送信中…（" + f.name + "、" + f.size + " バイト）";
+  const results = [];
+  const note = (label, msg) => { results.push(label + ": " + msg); bleLog("送信テスト " + label + ": " + msg); st.textContent = results.join(" ／ "); };
+  st.textContent = "診断中…";
+  // A: GET（既存の読み取り経路が生きているか）
+  try {
+    const r = await fetch("https://intervals.icu/api/v1/athlete/0/wellness?oldest=2026-01-01&newest=2026-01-02", { headers: icuAuth() });
+    note("A.GET読み取り", "HTTP " + r.status);
+  } catch (e) { note("A.GET読み取り", "失敗 " + e.message); }
+  // B: わざと間違ったキーで小さなダミーをPOST（401が読めればPOST経路とCORSは生きている）
+  try {
+    const fd = new FormData(); fd.append("file", new Blob(["dummy"]), "dummy.fit");
+    const r = await fetch("https://intervals.icu/api/v1/athlete/0/activities", { method: "POST", headers: { "Authorization": "Basic " + btoa("API_KEY:wrong-key-for-test") }, body: fd });
+    const t = await r.text();
+    note("B.POST疎通(401期待)", "HTTP " + r.status + " " + t.slice(0, 80));
+  } catch (e) { note("B.POST疎通(401期待)", "失敗 " + e.message); }
+  // C: 本番キーで実ファイルをPOST
   try {
     const fd = new FormData(); fd.append("file", f, f.name);
-    const res = await fetch("https://intervals.icu/api/v1/athlete/0/activities", { method: "POST", headers: icuAuth(), body: fd });
-    const text = await res.text();
-    bleState.postResult = "HTTP " + res.status + " " + text.slice(0, 200);
-    st.textContent = "結果：HTTP " + res.status + " " + text.slice(0, 300) + (res.ok ? " → ブラウザから直接アップロードできました" : "");
-    if (res.ok) toast("送信テスト成功（HTTP " + res.status + "）");
-  } catch (e) {
-    bleState.postResult = "送信失敗: " + e.message;
-    st.textContent = "送信できませんでした（" + e.message + "）。ブラウザから直接は送れない可能性が高いです";
-  }
+    const r = await fetch("https://intervals.icu/api/v1/athlete/0/activities", { method: "POST", headers: icuAuth(), body: fd });
+    const t = await r.text();
+    note("C.実ファイル送信", "HTTP " + r.status + " " + t.slice(0, 120) + (r.ok ? "（成功）" : ""));
+    if (r.ok) toast("送信テスト成功（HTTP " + r.status + "）");
+  } catch (e) { note("C.実ファイル送信", "失敗 " + e.message); }
+  bleState.postResult = results.join(" ／ ");
 };
 if (getIntervalsKey() && localStorage.getItem("ridelog.icuAutoImport") !== "0") {
   const lastRun = localStorage.getItem("ridelog.icuImportLastRun");
