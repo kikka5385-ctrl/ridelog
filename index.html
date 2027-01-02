@@ -150,7 +150,7 @@
 </head>
 <body>
 <header>
-  <h1>🚴 RideLog</h1><span class="ver">v6.3（削除結果をダイアログで全文表示）</span>
+  <h1>🚴 RideLog</h1><span class="ver">v6.4（StravaはAPI削除不可のため手動案内に変更）</span>
 </header>
 <nav id="tabbar">
   <button data-nav="home" class="on">🏠 ホーム</button>
@@ -1593,30 +1593,18 @@ $("delBtn").onclick = async () => {
   const a = detailItem;
   if (!confirm("この記録を削除しますか？")) return;
   const remote = [];
-  if (a && (a.icuId || a.stravaId)) {
-    const targets = [a.icuId ? "intervals.icu" : null, a.stravaId ? "Strava" : null].filter(Boolean).join(" と ");
-    if (confirm(targets + " にも送信済みの記録です。そちらからも削除しますか？\n（キャンセルすると RideLog 内だけ削除します）")) {
-      if (a.icuId) {
-        if (getIntervalsKey()) {
-          try {
-            const r = await fetch("https://intervals.icu/api/v1/activity/" + encodeURIComponent(a.icuId), { method: "DELETE", headers: icuAuth() });
-            remote.push("intervals.icu: " + (r.ok || r.status === 404 ? "削除しました" : "失敗（HTTP " + r.status + "）"));
-          } catch (e) { remote.push("intervals.icu: 失敗（" + e.message + "）"); }
-        } else remote.push("intervals.icu: APIキー未設定のため未実施");
-      }
-      if (a.stravaId) {
+  if (a && a.icuId) {
+    const note = a.stravaId ? "\n（Strava は API で削除できないため、Strava 側は手動で削除してください）" : "";
+    if (confirm("intervals.icu にも送信済みの記録です。intervals.icu からも削除しますか？\n（キャンセルすると RideLog 内だけ削除します）" + note)) {
+      if (getIntervalsKey()) {
         try {
-          const cfg = getSyncCfg();
-          if (!cfg) remote.push("Strava: 同期設定がないため未実施");
-          else {
-            const r = await fetch(cfg.url + "?token=" + encodeURIComponent(cfg.token), { method: "POST", body: JSON.stringify({ app: "ridelog-strava-delete", activityId: a.stravaId }) });
-            const j = await r.json();
-            remote.push("Strava: " + (j.ok ? "削除しました" : (j.error === "not_configured" || j.error === "not_authorized" ? "未設定のため未実施" : "失敗（" + (j.error || "") + "）")));
-          }
-        } catch (e) { remote.push("Strava: 失敗（" + e.message + "）"); }
-      }
+          const r = await fetch("https://intervals.icu/api/v1/activity/" + encodeURIComponent(a.icuId), { method: "DELETE", headers: icuAuth() });
+          remote.push("intervals.icu: " + (r.ok || r.status === 404 ? "削除しました" : "失敗（HTTP " + r.status + "）"));
+        } catch (e) { remote.push("intervals.icu: 失敗（" + e.message + "）"); }
+      } else remote.push("intervals.icu: APIキー未設定のため未実施");
     }
   }
+  if (a && a.stravaId) remote.push("Strava: APIで削除できないため、Strava側で手動削除してください");
   await dbDel(currentId); currentId = null;
   showPage(lastPage, { replace: true });
   if (remote.length) alert("削除しました\n" + remote.join("\n"));
