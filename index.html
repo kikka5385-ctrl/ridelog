@@ -167,7 +167,7 @@
 </head>
 <body>
 <header>
-  <h1>🚴 RideLog</h1><span class="ver">v7.2.2（iPad向け案内：Bluefyブラウザ）</span>
+  <h1>🚴 RideLog</h1><span class="ver">v7.2.3（接続失敗の切り分け強化）</span>
 </header>
 <nav id="tabbar">
   <button data-nav="home" class="on">🏠 ホーム</button>
@@ -2671,6 +2671,17 @@ function onHrData(ev) {
   bleState.hrVal = (flags & 0x01) ? v.getUint16(1, true) : v.getUint8(1);
   bleShow();
 }
+function bleErr(e) {
+  // Bluefy等では Error でない値（message を持たないオブジェクト等）で失敗が返ることがあるため、中身を全部出す
+  if (e == null) return "（エラー値なし）";
+  if (typeof e === "string") return e;
+  const parts = [];
+  if (e.name) parts.push(e.name);
+  if (e.message) parts.push(e.message);
+  if (e.code != null) parts.push("code=" + e.code);
+  if (!parts.length) { try { parts.push(JSON.stringify(e)); } catch (x) { parts.push(String(e)); } }
+  return parts.join(": ");
+}
 async function bleGattConnect(dev) {
   // 許可済みデバイスは、広告（advertisement）を実際に受信してからでないと接続が固まる環境がある。
   // 広告監視を始め、最初の広告が来るまで最大6秒待ってから接続する（来なければそのまま接続を試す）
@@ -2696,6 +2707,7 @@ async function bleAttachTrainer(dev) {
       $("bleErgBtn").disabled = true; $("bleTrainerName").textContent = "未接続"; $("bleTrainerOffBtn").disabled = true;
     });
     const server = await bleGattConnect(dev);
+    bleLog("GATT接続できました。サービスを取得します");
     bleState.trainer = dev;
     $("bleTrainerName").textContent = dev.name || "接続済み";
     $("bleTrainerOffBtn").disabled = false;
@@ -2725,7 +2737,7 @@ async function bleAttachTrainer(dev) {
       await bd.startNotifications();
       bd.addEventListener("characteristicvaluechanged", onBikeData);
       bleLog("Indoor Bike Data (0x2ad2) の受信を開始しました");
-    } catch (e) { bleLog("FTMS は見つかりませんでした: " + e.message); }
+    } catch (e) { bleLog("FTMS は見つかりませんでした: " + bleErr(e)); }
     try {
       const svc2 = await server.getPrimaryService(0x1818);
       const meas = await svc2.getCharacteristic(0x2a63);
@@ -2733,20 +2745,27 @@ async function bleAttachTrainer(dev) {
       meas.addEventListener("characteristicvaluechanged", onCpsData);
       bleLog("Cycling Power (0x1818) の受信を開始しました");
     } catch (e) { bleLog("Cycling Power サービスは見つかりませんでした"); }
-  } catch (e) { bleLog("接続に失敗しました: " + e.message); }
+  } catch (e) { bleLog("接続に失敗しました: " + bleErr(e)); }
 }
 async function bleConnectTrainer() {
   if (!navigator.bluetooth) { bleLog("このブラウザは Web Bluetooth に対応していません（Android／PCの Chrome、iPad／iPhoneでは Bluefy ブラウザで開いてください）"); toast("このブラウザでは Bluetooth が使えません"); return; }
+  let dev = null;
   try {
-    const dev = await navigator.bluetooth.requestDevice({ filters: [{ services: [0x1826] }, { services: [0x1818] }], optionalServices: [0x1826, 0x1818, 0x180d, 0x180a] });
-    await bleAttachTrainer(dev);
-  } catch (e) { bleLog("接続に失敗しました: " + e.message); }
+    dev = await navigator.bluetooth.requestDevice({ filters: [{ services: [0x1826] }, { services: [0x1818] }], optionalServices: [0x1826, 0x1818, 0x180d, 0x180a] });
+  } catch (e) {
+    bleLog("デバイス選択に失敗しました: " + bleErr(e) + "（全デバイス表示で再試行します）");
+    try { dev = await navigator.bluetooth.requestDevice({ acceptAllDevices: true, optionalServices: [0x1826, 0x1818, 0x180d, 0x180a] }); }
+    catch (e2) { bleLog("接続に失敗しました: " + bleErr(e2)); return; }
+  }
+  bleLog("デバイスが選択されました: " + (dev.name || "(名前なし)"));
+  await bleAttachTrainer(dev);
 }
 async function bleAttachHr(dev) {
   try {
     bleLog("心拍計に接続します: " + (dev.name || "(名前なし)"));
     dev.addEventListener("gattserverdisconnected", () => { bleLog("心拍計との接続が切れました"); bleState.hrDev = null; $("bleHrName").textContent = "未接続"; $("bleHrOffBtn").disabled = true; });
     const server = await bleGattConnect(dev);
+    bleLog("心拍計のGATT接続ができました");
     bleState.hrDev = dev;
     $("bleHrName").textContent = dev.name || "接続済み";
     $("bleHrOffBtn").disabled = false;
@@ -2755,14 +2774,19 @@ async function bleAttachHr(dev) {
     await ch.startNotifications();
     ch.addEventListener("characteristicvaluechanged", onHrData);
     bleLog("心拍の受信を開始しました");
-  } catch (e) { bleLog("心拍計の接続に失敗しました: " + e.message); }
+  } catch (e) { bleLog("心拍計の接続に失敗しました: " + bleErr(e)); }
 }
 async function bleConnectHr() {
   if (!navigator.bluetooth) { bleLog("このブラウザは Web Bluetooth に対応していません（iPad／iPhoneでは Bluefy ブラウザで開いてください）"); toast("このブラウザでは Bluetooth が使えません"); return; }
+  let dev = null;
   try {
-    const dev = await navigator.bluetooth.requestDevice({ filters: [{ services: [0x180d] }], optionalServices: [0x180d] });
-    await bleAttachHr(dev);
-  } catch (e) { bleLog("心拍計の接続に失敗しました: " + e.message); }
+    dev = await navigator.bluetooth.requestDevice({ filters: [{ services: [0x180d] }], optionalServices: [0x180d] });
+  } catch (e) {
+    bleLog("心拍計の選択に失敗しました: " + bleErr(e) + "（全デバイス表示で再試行します）");
+    try { dev = await navigator.bluetooth.requestDevice({ acceptAllDevices: true, optionalServices: [0x180d] }); }
+    catch (e2) { bleLog("心拍計の接続に失敗しました: " + bleErr(e2)); return; }
+  }
+  await bleAttachHr(dev);
 }
 function bleWithTimeout(p, ms) {
   return Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error("タイムアウト")), ms))]);
@@ -2779,10 +2803,10 @@ async function bleAutoPair() {
       notes.push("許可済みデバイス " + devs.length + "件（" + devs.map(d => d.name || "?").join(", ") + "）"); note();
       const t = !bleState.trainer && devs.find(d => /KICKR|Wahoo/i.test(d.name || ""));
       const h = !bleState.hrDev && devs.find(d => /HRM|Heart|心拍/i.test(d.name || ""));
-      if (t) { try { await bleWithTimeout(bleAttachTrainer(t), 10000); notes.push("トレーナー自動接続OK"); } catch (e) { notes.push("トレーナー自動接続失敗: " + e.message); } note(); }
-      if (h && bleState.trainer) { try { await bleWithTimeout(bleAttachHr(h), 10000); notes.push("心拍計自動接続OK"); } catch (e) { notes.push("心拍計自動接続失敗: " + e.message + "（選択画面で接続します）"); } note(); }
+      if (t) { try { await bleWithTimeout(bleAttachTrainer(t), 10000); notes.push("トレーナー自動接続OK"); } catch (e) { notes.push("トレーナー自動接続失敗: " + bleErr(e)); } note(); }
+      if (h && bleState.trainer) { try { await bleWithTimeout(bleAttachHr(h), 10000); notes.push("心拍計自動接続OK"); } catch (e) { notes.push("心拍計自動接続失敗: " + bleErr(e) + "（選択画面で接続します）"); } note(); }
       else if (!h && !bleState.hrDev) { notes.push("心拍計が許可済みデバイスに見つかりません"); note(); }
-    } catch (e) { notes.push("getDevices失敗: " + e.message); note(); }
+    } catch (e) { notes.push("getDevices失敗: " + bleErr(e)); note(); }
   } else { notes.push("getDevices未対応のブラウザです"); note(); }
   bleLog("自動ペアリング: " + bleState.pairNote);
   if (!bleState.trainer) { try { await bleConnectTrainer(); } catch (e) {} }
