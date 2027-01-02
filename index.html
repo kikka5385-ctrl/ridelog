@@ -167,7 +167,7 @@
 </head>
 <body>
 <header>
-  <h1>🚴 RideLog</h1><span class="ver">v6.9.3（平均カードの判定をステップランプ方式に修正）</span>
+  <h1>🚴 RideLog</h1><span class="ver">v6.9.5（1分平均は最大値を表示）</span>
 </header>
 <nav id="tabbar">
   <button data-nav="home" class="on">🏠 ホーム</button>
@@ -2840,7 +2840,7 @@ $("icuPostBtn").onclick = async () => {
 };
 
 /* ================= ワークアウト実施（v6.0） ================= */
-const exec = { open: false, running: false, paused: false, done: false, title: "", steps: [], planDate: null, fromPage: "workouts", free: false, freeMode: "erg", idx: 0, stepElapsed: 0, totalElapsed: 0, samples: [], startUnix: 0, intensity: 1, gradient: 0, lastSentKey: "", lastTick: 0, lastSampleSec: -1, timer: null, setupTimer: null, wakeLock: null, savedId: null, dist0: null, stepSampleStart: 0 };
+const exec = { open: false, running: false, paused: false, done: false, title: "", steps: [], planDate: null, fromPage: "workouts", free: false, freeMode: "erg", idx: 0, stepElapsed: 0, totalElapsed: 0, samples: [], startUnix: 0, intensity: 1, gradient: 0, lastSentKey: "", lastTick: 0, lastSampleSec: -1, timer: null, setupTimer: null, wakeLock: null, savedId: null, dist0: null, stepSampleStart: 0, avgMode: null, avgStepIdx: null, avgFrozen: null, avgPeak: null };
 let bleCtrlChain = Promise.resolve();
 function bleSend(bytes) { bleCtrlChain = bleCtrlChain.then(() => bleCtrlWrite(bytes)).catch(() => {}); return bleCtrlChain; }
 function execStepTarget(step, tIn) {
@@ -2868,6 +2868,13 @@ function execApplyControl(force) {
   }
 }
 function execEnterStep() {
+  // 区間平均の対象ステップを離れる瞬間に、その区間の最終平均を凍結する（カードは終了まで出し続ける）
+  if (exec.avgMode === "section" && exec.avgStepIdx != null && exec.avgStepIdx !== exec.idx) {
+    let s = 0, n = 0;
+    for (let i = exec.stepSampleStart || 0; i < exec.samples.length; i++) { const v = exec.samples[i].power; if (v != null) { s += v; n++; } }
+    if (n >= 5) exec.avgFrozen = Math.round(s / n);
+  }
+  if (exec.avgMode === "section" && exec.avgStepIdx === exec.idx) exec.avgFrozen = null;
   exec.stepSampleStart = exec.samples.length;
   const step = execCurStep();
   if (step && step.mode === "slope") exec.gradient = step.gradient != null ? step.gradient : 0;
@@ -2879,6 +2886,7 @@ function execOpen(opts) {
   exec.open = true; exec.done = false; exec.title = opts.title || "ワークアウト";
   exec.steps = (opts.steps || []).map(s => Object.assign({}, s));
   exec.planDate = opts.planDate || null; exec.fromPage = opts.fromPage || "workouts"; exec.free = !!opts.free;
+  exec.avgMode = null; exec.avgStepIdx = null; exec.avgFrozen = null; exec.avgPeak = null;
   exec.freeMode = "erg"; exec.woDone = false; exec.lastTrendSec = -1; exec.viewMin = 2; exec.idx = 0; exec.stepElapsed = 0; exec.totalElapsed = 0; exec.samples = []; exec.intensity = 1; exec.gradient = 0; exec.savedId = null; exec.paused = false;
   $("execTitle").textContent = exec.title;
   $("execSetup").classList.remove("hidden"); $("execRun").classList.add("hidden"); $("execDone").classList.add("hidden");
@@ -2977,20 +2985,30 @@ function execRender() {
   $("exHr").textContent = bleState.hrVal == null ? "--" : bleState.hrVal;
   $("exCad").textContent = bleState.cad == null ? "--" : bleState.cad;
   $("exElapsed").textContent = fmtDur(Math.floor(exec.totalElapsed));
-  // テスト用の平均パワーカード：ランプ区間では直近1分の平均、長い一定区間（20分計測など）では区間の平均
+  // テスト用の平均パワーカード：一度表示されたらワークアウト終了まで出し続ける。
+  // 直近1分平均はその後も更新し続け、区間平均は区間を終えた時点で最終値を凍結して残す
   {
     const st = execCurStep();
+    if (!exec.free && st) {
+      if (st.from != null) { if (st.sec >= 600) exec.avgMode = "trail"; }
+      else if (execInStepRamp()) exec.avgMode = "trail";
+      else if (st.sec >= 600 && exec.avgMode !== "trail") { exec.avgMode = "section"; exec.avgStepIdx = exec.idx; }
+    }
     let avg = null, label = "";
-    if (!exec.free && st && exec.samples.length) {
-      let from = -1;
-      if (st.from != null) { if (st.sec >= 600) { label = "直近1分 平均"; from = Math.max(0, exec.samples.length - 60); } }
-      else if (execInStepRamp()) { label = "直近1分 平均"; from = Math.max(0, exec.samples.length - 60); }
-      else if (st.sec >= 600) { label = "区間平均"; from = exec.stepSampleStart || 0; }
-      if (from >= 0) {
+    if (exec.avgMode === "trail" && exec.samples.length) {
+      // 表示するのは「表示し始めて以降の1分平均の最大値」（＝その時点までのMAP）。下がることはない
+      label = "1分平均 最大";
+      let s = 0, n = 0;
+      for (let i = Math.max(0, exec.samples.length - 60); i < exec.samples.length; i++) { const v = exec.samples[i].power; if (v != null) { s += v; n++; } }
+      if (n >= 5) { const cur = Math.round(s / n); if (exec.avgPeak == null || cur > exec.avgPeak) exec.avgPeak = cur; }
+      avg = exec.avgPeak;
+    } else if (exec.avgMode === "section") {
+      label = "区間平均";
+      if (!exec.free && st && exec.avgStepIdx === exec.idx) {
         let s = 0, n = 0;
-        for (let i = from; i < exec.samples.length; i++) { const v = exec.samples[i].power; if (v != null) { s += v; n++; } }
+        for (let i = exec.stepSampleStart || 0; i < exec.samples.length; i++) { const v = exec.samples[i].power; if (v != null) { s += v; n++; } }
         if (n >= 5) avg = Math.round(s / n);
-      }
+      } else if (exec.avgFrozen != null) avg = exec.avgFrozen;
     }
     const card = $("exAvgCard");
     if (card) {
