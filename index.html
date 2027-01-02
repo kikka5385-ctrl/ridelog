@@ -56,6 +56,20 @@
   .exec-card .v .u { font-size:14px; color:#9a9aa0; margin-left:4px; font-weight:400; }
   .exec-step { font-size:19px; margin-top:12px; }
   .exec-next { margin-top:10px; background:#1d2b16; border:1px solid #3c6e1f; color:#dcedc8; border-radius:12px; padding:10px 14px; font-size:24px; font-weight:700; font-variant-numeric:tabular-nums; }
+  /* 実施画面の大レイアウト（iPad用）：カード・ボタンを大きくする */
+  body.exec-large .exec-cards { grid-template-columns:repeat(auto-fit,minmax(215px,1fr)); gap:12px; }
+  body.exec-large .exec-card { padding:18px 20px; border-radius:16px; }
+  body.exec-large .exec-card .k { font-size:16px; }
+  body.exec-large .exec-card .v { font-size:56px; }
+  body.exec-large .exec-card .v .u { font-size:20px; }
+  body.exec-large #exStepRemain, body.exec-large #exElapsed { font-size:44px !important; }
+  body.exec-large .exec-step { font-size:26px; }
+  body.exec-large .exec-next { font-size:34px; padding:16px 20px; }
+  body.exec-large #execRun button, body.exec-large #execSetup button { font-size:20px; padding:16px 22px; min-height:60px; border-radius:12px; }
+  body.exec-large #execStart { font-size:24px !important; padding:20px 34px !important; }
+  body.exec-large #exAdjVal { font-size:26px; }
+  body.exec-large #exWarn { font-size:22px !important; }
+  body.exec-large #execLive { font-size:24px; }
   body.in-exec header { display:none; }
   body.in-exec #tabbar { display:none; }
   body.in-exec main { padding:0; max-width:none; margin-left:0; }
@@ -167,7 +181,7 @@
 </head>
 <body>
 <header>
-  <h1>🚴 RideLog</h1><span class="ver">v7.2.5（デバイス選択の形式を変えて順に試行）</span>
+  <h1>🚴 RideLog</h1><span class="ver">v7.3（実施画面の大レイアウト）</span>
 </header>
 <nav id="tabbar">
   <button data-nav="home" class="on">🏠 ホーム</button>
@@ -475,6 +489,7 @@ Wで指定したステップは絶対値として保存され、FTPを変更し�
       <div class="row" style="margin-top:8px">
         <button id="execConnTrainer">トレーナーに接続</button>
         <button class="sub" id="execConnHr">心拍計に接続</button>
+        <button class="sub" id="exLayoutBtn">画面サイズ：通常</button>
       </div>
       <div id="execLive" style="margin-top:12px; font-size:19px; font-variant-numeric:tabular-nums"></div>
       <div class="row" style="margin-top:12px">
@@ -2954,9 +2969,22 @@ function execEnterStep() {
   exec.lastSentKey = "";
   execApplyControl(true);
 }
+function applyExecLayout() {
+  const large = localStorage.getItem("ridelog.execLayout") === "large";
+  document.body.classList.toggle("exec-large", large);
+  const b = $("exLayoutBtn"); if (b) b.textContent = "画面サイズ：" + (large ? "大（iPad用）" : "通常");
+  return large;
+}
+$("exLayoutBtn").onclick = () => {
+  const next = localStorage.getItem("ridelog.execLayout") === "large" ? "normal" : "large";
+  localStorage.setItem("ridelog.execLayout", next);
+  applyExecLayout();
+  toast("画面サイズを " + (next === "large" ? "大（iPad用）" : "通常") + " にしました");
+};
 function execOpen(opts) {
   if (exec.running) { toast("実施中です"); showPage("exec"); return; }
   exec.open = true; exec.done = false; exec.title = opts.title || "ワークアウト";
+  applyExecLayout();
   exec.steps = (opts.steps || []).map(s => Object.assign({}, s));
   exec.planDate = opts.planDate || null; exec.fromPage = opts.fromPage || "workouts"; exec.free = !!opts.free;
   exec.avgMode = null; exec.avgStepIdx = null; exec.avgFrozen = null; exec.avgPeak = null;
