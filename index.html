@@ -167,7 +167,7 @@
 </head>
 <body>
 <header>
-  <h1>🚴 RideLog</h1><span class="ver">v6.7.2（自動ペアリングが心拍計で止まらないよう制限時間を追加）</span>
+  <h1>🚴 RideLog</h1><span class="ver">v6.7.3（心拍計の無言接続を広告受信待ち方式に改善）</span>
 </header>
 <nav id="tabbar">
   <button data-nav="home" class="on">🏠 ホーム</button>
@@ -2604,7 +2604,17 @@ function onHrData(ev) {
   bleShow();
 }
 async function bleGattConnect(dev) {
-  if (dev.watchAdvertisements) { try { await dev.watchAdvertisements(); } catch (e) {} }
+  // 許可済みデバイスは、広告（advertisement）を実際に受信してからでないと接続が固まる環境がある。
+  // 広告監視を始め、最初の広告が来るまで最大6秒待ってから接続する（来なければそのまま接続を試す）
+  if (dev.watchAdvertisements) {
+    try {
+      await dev.watchAdvertisements();
+      await new Promise(res => {
+        const to = setTimeout(res, 6000);
+        dev.addEventListener("advertisementreceived", function h() { dev.removeEventListener("advertisementreceived", h); clearTimeout(to); res(); }, { once: true });
+      });
+    } catch (e) {}
+  }
   const server = await dev.gatt.connect();
   if (dev.unwatchAdvertisements) { try { dev.unwatchAdvertisements(); } catch (e) {} }
   return server;
