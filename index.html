@@ -150,7 +150,7 @@
 </head>
 <body>
 <header>
-  <h1>🚴 RideLog</h1><span class="ver">v6.1（Strava窓口経由アップロード）</span>
+  <h1>🚴 RideLog</h1><span class="ver">v6.2（削除時にintervals／Stravaからも削除可能に）</span>
 </header>
 <nav id="tabbar">
   <button data-nav="home" class="on">🏠 ホーム</button>
@@ -1590,10 +1590,37 @@ async function showDetail(id) {
 $("backBtn").onclick = () => { goAppBack(); };
 $("delBtn").onclick = async () => {
   if (!currentId) return;
+  const a = detailItem;
   if (!confirm("この記録を削除しますか？")) return;
+  const remote = [];
+  if (a && (a.icuId || a.stravaId)) {
+    const targets = [a.icuId ? "intervals.icu" : null, a.stravaId ? "Strava" : null].filter(Boolean).join(" と ");
+    if (confirm(targets + " にも送信済みの記録です。そちらからも削除しますか？\n（キャンセルすると RideLog 内だけ削除します）")) {
+      if (a.icuId) {
+        if (getIntervalsKey()) {
+          try {
+            const r = await fetch("https://intervals.icu/api/v1/activity/" + encodeURIComponent(a.icuId), { method: "DELETE", headers: icuAuth() });
+            remote.push("intervals.icu: " + (r.ok || r.status === 404 ? "削除しました" : "失敗（HTTP " + r.status + "）"));
+          } catch (e) { remote.push("intervals.icu: 失敗（" + e.message + "）"); }
+        } else remote.push("intervals.icu: APIキー未設定のため未実施");
+      }
+      if (a.stravaId) {
+        try {
+          const cfg = getSyncCfg();
+          if (!cfg) remote.push("Strava: 同期設定がないため未実施");
+          else {
+            const r = await fetch(cfg.url + "?token=" + encodeURIComponent(cfg.token), { method: "POST", body: JSON.stringify({ app: "ridelog-strava-delete", activityId: a.stravaId }) });
+            const j = await r.json();
+            remote.push("Strava: " + (j.ok ? "削除しました" : (j.error === "not_configured" || j.error === "not_authorized" ? "未設定のため未実施" : "失敗（" + (j.error || "") + "）")));
+          }
+        } catch (e) { remote.push("Strava: 失敗（" + e.message + "）"); }
+      }
+    }
+  }
   await dbDel(currentId); currentId = null;
   showPage(lastPage, { replace: true });
-  toast("削除しました"); renderList();
+  toast("削除しました" + (remote.length ? "（" + remote.join("／") + "）" : ""));
+  renderList();
 };
 
 /* ---- 縦並びタイムライン（パワー／心拍／ケイデンス／標高／W'bal） ---- */
