@@ -55,6 +55,11 @@
   .exec-card .v { font-size:34px; font-weight:700; line-height:1.2; font-variant-numeric:tabular-nums; }
   .exec-card .v .u { font-size:14px; color:#9a9aa0; margin-left:4px; font-weight:400; }
   .exec-step { font-size:19px; margin-top:12px; }
+  .exec-next { margin-top:10px; background:#1d2b16; border:1px solid #3c6e1f; color:#dcedc8; border-radius:12px; padding:10px 14px; font-size:24px; font-weight:700; font-variant-numeric:tabular-nums; }
+  body.in-exec header { display:none; }
+  body.in-exec #tabbar { display:none; }
+  body.in-exec main { padding:0; max-width:none; margin-left:0; }
+  body.in-exec .exec-dark { border-radius:0; margin:0; min-height:100vh; }
 
   #toast { position:fixed; left:50%; bottom:18px; transform:translateX(-50%); background:#333; color:#fff; padding:9px 16px; border-radius:999px; font-size:14px; opacity:0; transition:opacity .3s; pointer-events:none; max-width:92vw; text-align:center; }
   #toast.show { opacity:.94; }
@@ -162,7 +167,7 @@
 </head>
 <body>
 <header>
-  <h1>🚴 RideLog</h1><span class="ver">v6.5（終了後はslopeフリーライドへ移行／自動ペアリング／実施画面ダークテーマ）</span>
+  <h1>🚴 RideLog</h1><span class="ver">v6.6（破棄ボタン／プロファイル・推移の統合グラフ／心拍計も自動ペアリング／全面ダーク化）</span>
 </header>
 <nav id="tabbar">
   <button data-nav="home" class="on">🏠 ホーム</button>
@@ -471,16 +476,15 @@
       <div class="exec-cards">
         <div class="exec-card"><div class="k">パワー</div><div class="v"><span id="exPower">--</span><span class="u">W</span></div></div>
         <div class="exec-card"><div class="k">目標</div><div class="v"><span id="exTarget">--</span><span class="u" id="exTargetUnit">W</span></div></div>
-        <div class="exec-card"><div class="k">心拍</div><div class="v"><span id="exHr">--</span><span class="u">bpm</span></div></div>
         <div class="exec-card"><div class="k">ケイデンス</div><div class="v"><span id="exCad">--</span><span class="u">rpm</span></div></div>
-        <div class="exec-card"><div class="k">経過時間</div><div class="v" id="exElapsed" style="font-size:28px">0:00</div></div>
+        <div class="exec-card"><div class="k">心拍</div><div class="v"><span id="exHr">--</span><span class="u">bpm</span></div></div>
         <div class="exec-card"><div class="k">ステップ残り</div><div class="v" id="exStepRemain" style="font-size:28px">--:--</div></div>
+        <div class="exec-card"><div class="k">経過時間</div><div class="v" id="exElapsed" style="font-size:28px">0:00</div></div>
       </div>
       <div class="exec-step">ステップ <b id="exStepName">-</b></div>
-      <div class="meta" id="exNext"></div>
-      <canvas id="exTrend" height="120" style="width:100%; margin-top:10px"></canvas>
-      <div class="meta" style="margin-top:2px">直近5分の推移（緑＝パワー／白破線＝目標／赤＝心拍）</div>
-      <canvas id="execRunChart" height="110" style="width:100%; margin-top:10px"></canvas>
+      <div class="exec-next" id="exNextBig">次: -</div>
+      <canvas id="exCombo" height="150" style="width:100%; margin-top:10px"></canvas>
+      <div class="meta" style="margin-top:2px"><span id="exRangeLabel">前後2分</span>（グラフをタップすると 前後2分→5分→10分→全体 と切り替わります。色付きバー＝ワークアウト、緑＝パワー、赤＝心拍、白線＝現在位置）</div>
       <div class="row" style="margin-top:12px">
         <button id="exPause">一時停止</button>
         <button class="sub" id="exPrev">◀ 前のステップ</button>
@@ -495,6 +499,7 @@
       </div>
       <div class="row" style="margin-top:14px">
         <button class="danger" id="exEnd">終了する</button>
+        <button class="sub" id="exDiscard">破棄して終了</button>
         <span class="meta">終了すると記録を保存し、intervals.icu へ送信します。ワークアウトのステップが終わると、自動で slope フリーライドに移行します。</span>
       </div>
     </div>
@@ -2271,7 +2276,8 @@ window.renderDashboard = async function () {
   todayHtml += strengthChkHtml(todayStr, rmapD, tp);
   todayHtml += strengthMenuHtml(tp);
   if (rmapD[todayStr]) todayHtml += reviewHtml(rmapD[todayStr], true);
-  todayHtml += "<div class='row' style='margin-top:8px'><button class='sub' id='dashPlanBtn'>" + (tp ? "今日の配置を変更" : "今日に計画を配置") + "</button></div>";
+  const canExec = tp && tp.steps && tp.steps.length && !/休養/.test(tp.title || "");
+  todayHtml += "<div class='row' style='margin-top:8px'>" + (canExec ? "<button id='dashExecBtn'>この内容で実施する</button>" : "") + "<button class='sub' id='dashPlanBtn'>" + (tp ? "今日の配置を変更" : "今日に計画を配置") + "</button></div>";
   const tomD = new Date(); tomD.setDate(tomD.getDate() + 1);
   const tomStr = fmtDate(Math.floor(tomD.getTime() / 1000));
   const tomPlan = plans.find(p => p.date === tomStr);
@@ -2280,6 +2286,8 @@ window.renderDashboard = async function () {
   const tcv = $("dashToday").querySelector("canvas[data-todayprof]");
   if (tcv && tp) drawProfile(tp.steps || [], ftp, tcv);
   $("dashPlanBtn").onclick = () => { showPage("calendar"); openPlanEditor(todayStr); };
+  const deb = $("dashExecBtn");
+  if (deb) deb.onclick = () => execOpen({ title: tp.title || "ワークアウト", steps: tp.steps, planDate: todayStr, fromPage: "home" });
   $("dashToday").querySelectorAll("[data-strength]").forEach(chk => chk.onchange = () => setStrength(chk.dataset.strength, chk.checked));
   // フィットネス要約
   if (acts.length) {
@@ -2576,11 +2584,9 @@ function onHrData(ev) {
   bleState.hrVal = (flags & 0x01) ? v.getUint16(1, true) : v.getUint8(1);
   bleShow();
 }
-async function bleConnectTrainer() {
-  if (!navigator.bluetooth) { bleLog("このブラウザは Web Bluetooth に対応していません（Android／PCの Chrome で開いてください）"); toast("このブラウザでは Bluetooth が使えません"); return; }
+async function bleAttachTrainer(dev) {
   try {
-    const dev = await navigator.bluetooth.requestDevice({ filters: [{ services: [0x1826] }, { services: [0x1818] }], optionalServices: [0x1826, 0x1818, 0x180d, 0x180a] });
-    bleLog("選択された機器: " + (dev.name || "(名前なし)"));
+    bleLog("トレーナーに接続します: " + (dev.name || "(名前なし)"));
     dev.addEventListener("gattserverdisconnected", () => {
       bleLog("トレーナーとの接続が切れました");
       bleState.trainer = null; bleState.ctrl = null; bleState.ftms = false;
@@ -2626,11 +2632,16 @@ async function bleConnectTrainer() {
     } catch (e) { bleLog("Cycling Power サービスは見つかりませんでした"); }
   } catch (e) { bleLog("接続に失敗しました: " + e.message); }
 }
-async function bleConnectHr() {
-  if (!navigator.bluetooth) { bleLog("このブラウザは Web Bluetooth に対応していません"); toast("このブラウザでは Bluetooth が使えません"); return; }
+async function bleConnectTrainer() {
+  if (!navigator.bluetooth) { bleLog("このブラウザは Web Bluetooth に対応していません（Android／PCの Chrome で開いてください）"); toast("このブラウザでは Bluetooth が使えません"); return; }
   try {
-    const dev = await navigator.bluetooth.requestDevice({ filters: [{ services: [0x180d] }], optionalServices: [0x180d] });
-    bleLog("選択された心拍計: " + (dev.name || "(名前なし)"));
+    const dev = await navigator.bluetooth.requestDevice({ filters: [{ services: [0x1826] }, { services: [0x1818] }], optionalServices: [0x1826, 0x1818, 0x180d, 0x180a] });
+    await bleAttachTrainer(dev);
+  } catch (e) { bleLog("接続に失敗しました: " + e.message); }
+}
+async function bleAttachHr(dev) {
+  try {
+    bleLog("心拍計に接続します: " + (dev.name || "(名前なし)"));
     dev.addEventListener("gattserverdisconnected", () => { bleLog("心拍計との接続が切れました"); bleState.hrDev = null; $("bleHrName").textContent = "未接続"; $("bleHrOffBtn").disabled = true; });
     const server = await dev.gatt.connect();
     bleState.hrDev = dev;
@@ -2642,6 +2653,28 @@ async function bleConnectHr() {
     ch.addEventListener("characteristicvaluechanged", onHrData);
     bleLog("心拍の受信を開始しました");
   } catch (e) { bleLog("心拍計の接続に失敗しました: " + e.message); }
+}
+async function bleConnectHr() {
+  if (!navigator.bluetooth) { bleLog("このブラウザは Web Bluetooth に対応していません"); toast("このブラウザでは Bluetooth が使えません"); return; }
+  try {
+    const dev = await navigator.bluetooth.requestDevice({ filters: [{ services: [0x180d] }], optionalServices: [0x180d] });
+    await bleAttachHr(dev);
+  } catch (e) { bleLog("心拍計の接続に失敗しました: " + e.message); }
+}
+async function bleAutoPair() {
+  if (!navigator.bluetooth) return;
+  // 以前に許可したデバイスがあれば、選択ダイアログなしで再接続を試みる（トレーナー・心拍計とも）
+  if (navigator.bluetooth.getDevices) {
+    try {
+      const devs = await navigator.bluetooth.getDevices();
+      const t = !bleState.trainer && devs.find(d => /KICKR|Wahoo/i.test(d.name || ""));
+      const h = !bleState.hrDev && devs.find(d => /HRM|Heart|心拍/i.test(d.name || ""));
+      if (t) { try { await bleAttachTrainer(t); } catch (e) {} }
+      if (h && bleState.trainer) { try { await bleAttachHr(h); } catch (e) {} }
+    } catch (e) {}
+  }
+  if (!bleState.trainer) { try { await bleConnectTrainer(); } catch (e) {} }
+  if (bleState.trainer && !bleState.hrDev) { try { await bleConnectHr(); } catch (e) {} }
 }
 async function bleErgTest() {
   const btn = $("bleErgBtn"); btn.disabled = true;
@@ -2758,7 +2791,7 @@ function execOpen(opts) {
   exec.open = true; exec.done = false; exec.title = opts.title || "ワークアウト";
   exec.steps = (opts.steps || []).map(s => Object.assign({}, s));
   exec.planDate = opts.planDate || null; exec.fromPage = opts.fromPage || "workouts"; exec.free = !!opts.free;
-  exec.freeMode = "erg"; exec.woDone = false; exec.lastTrendSec = -1; exec.idx = 0; exec.stepElapsed = 0; exec.totalElapsed = 0; exec.samples = []; exec.intensity = 1; exec.gradient = 0; exec.savedId = null; exec.paused = false;
+  exec.freeMode = "erg"; exec.woDone = false; exec.lastTrendSec = -1; exec.viewMin = 2; exec.idx = 0; exec.stepElapsed = 0; exec.totalElapsed = 0; exec.samples = []; exec.intensity = 1; exec.gradient = 0; exec.savedId = null; exec.paused = false;
   $("execTitle").textContent = exec.title;
   $("execSetup").classList.remove("hidden"); $("execRun").classList.add("hidden"); $("execDone").classList.add("hidden");
   showPage("exec");
@@ -2772,10 +2805,7 @@ function execOpen(opts) {
   }
   clearInterval(exec.setupTimer);
   exec.setupTimer = setInterval(execSetupRender, 500); execSetupRender();
-  if (navigator.bluetooth) {
-    if (!bleState.trainer) bleConnectTrainer().then(() => { if (!bleState.hrDev) bleConnectHr().catch(() => {}); }).catch(() => {});
-    else if (!bleState.hrDev) bleConnectHr().catch(() => {});
-  }
+  bleAutoPair();
 }
 function execSetupRender() {
   $("execConn").textContent = (bleState.trainer ? "トレーナー: " + (bleState.trainer.name || "接続済み") + (bleState.ftms ? "（FTMS制御可）" : "（FTMSなし）") : "トレーナー: 未接続")
@@ -2847,12 +2877,13 @@ function execRender() {
   $("exCad").textContent = bleState.cad == null ? "--" : bleState.cad;
   $("exElapsed").textContent = fmtDur(Math.floor(exec.totalElapsed));
   const tsec = Math.floor(exec.totalElapsed);
-  if (tsec !== exec.lastTrendSec) { exec.lastTrendSec = tsec; drawExecTrend(); }
+  if (tsec !== exec.lastTrendSec) { exec.lastTrendSec = tsec; drawExecCombo(); }
   $("execBanner").textContent = !bleState.trainer ? "トレーナーとの接続が切れています（記録は続けています）" : "";
   $("exReconnect").classList.toggle("hidden", !!bleState.trainer);
   if (exec.free) {
     $("exStepName").textContent = exec.freeMode === "slope" ? "フリーライド（slope）" : "フリーライド（ERG）";
-    $("exStepRemain").textContent = "--:--"; $("exNext").textContent = "";
+    $("exStepRemain").textContent = "--:--";
+    $("exNextBig").textContent = exec.woDone ? "ワークアウト完了（フリーライド中）" : "次: フリーライド";
     $("exAdjLabel").textContent = exec.freeMode === "slope" ? "勾配" : "目標";
     $("exAdjVal").textContent = exec.freeMode === "slope" ? exec.gradient.toFixed(1) + "%" : Math.round(150 * exec.intensity) + "W";
   } else if (step) {
@@ -2860,66 +2891,77 @@ function execRender() {
     $("exStepName").textContent = (exec.idx + 1) + "/" + exec.steps.length + "：" + tgtTxt;
     $("exStepRemain").textContent = fmtDur(Math.max(0, Math.ceil(step.sec - exec.stepElapsed)));
     const nx = exec.steps[exec.idx + 1];
-    $("exNext").textContent = nx ? "次: " + (nx.mode === "slope" ? "slope" : (nx.from != null ? Math.round(nx.from) + "→" + Math.round(nx.to) + "W" : Math.round(nx.watts) + "W")) + " × " + fmtDur(nx.sec) : "次はありません（最終ステップ）";
+    $("exNextBig").textContent = nx ? "次: " + (nx.mode === "slope" ? "slope" + (nx.gradient != null ? " " + nx.gradient + "%" : "") : (nx.from != null ? Math.round(nx.from) + "→" + Math.round(nx.to) + "W" : Math.round(nx.watts) + "W")) + " × " + fmtDur(nx.sec) : "次: slopeフリーライドへ移行";
     const isSlope = step.mode === "slope";
     $("exAdjLabel").textContent = isSlope ? "勾配" : "強度";
     $("exAdjVal").textContent = isSlope ? exec.gradient.toFixed(1) + "%" : Math.round(exec.intensity * 100) + "%";
-    drawProfile(exec.steps, getFtp(), $("execRunChart"), true);
-    const c = $("execRunChart");
-    if (c.clientWidth) {
-      const total = exec.steps.reduce((s, x) => s + x.sec, 0);
-      const x = total ? execElapsedInSteps() / total * c.clientWidth : 0;
-      const ctx = c.getContext("2d");
-      ctx.strokeStyle = "#fff"; ctx.lineWidth = 2;
-      ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, 110); ctx.stroke(); ctx.lineWidth = 1;
-    }
   }
 }
-function execTargetAt(sec) {
-  let acc = 0;
-  for (const st of exec.steps) {
-    if (sec < acc + st.sec) { const t = execStepTarget(st, sec - acc); return t.kind === "erg" ? t.watts * exec.intensity : st.watts; }
-    acc += st.sec;
-  }
-  return null;
-}
-function drawExecTrend() {
-  const c = $("exTrend"); if (!c || !c.clientWidth) return;
+function drawExecCombo() {
+  const c = $("exCombo"); if (!c || !c.clientWidth) return;
   const dpr = window.devicePixelRatio || 1;
-  const w = c.clientWidth, h = 120;
+  const w = c.clientWidth, h = 150;
   if (c.width !== Math.round(w * dpr)) { c.width = w * dpr; c.height = h * dpr; }
   const ctx = c.getContext("2d"); ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, w, h);
-  const WIN = 300;
-  const samples = exec.samples.slice(-WIN);
-  if (samples.length < 2) { ctx.fillStyle = "#777"; ctx.font = "12px sans-serif"; ctx.fillText("記録中…", 8, 18); return; }
-  const startSec = Math.max(0, Math.floor(exec.totalElapsed) - samples.length);
-  let maxP = 250;
-  for (const s of samples) if (s.power != null && s.power > maxP) maxP = s.power;
-  maxP *= 1.1;
-  const maxHr = 200;
-  const X = i => i / (WIN - 1) * w;
-  const Yp = v => h - 14 - v / maxP * (h - 26);
-  const Yh = v => h - 14 - v / maxHr * (h - 26);
-  ctx.strokeStyle = "rgba(255,255,255,0.07)"; ctx.lineWidth = 1;
-  for (let g = 100; g < maxP; g += 100) { ctx.beginPath(); ctx.moveTo(0, Yp(g)); ctx.lineTo(w, Yp(g)); ctx.stroke(); }
-  // 目標（白破線）
-  if (!exec.woDone) {
-    ctx.strokeStyle = "rgba(255,255,255,0.55)"; ctx.setLineDash([5, 4]); ctx.beginPath();
-    let pen = false;
-    for (let i = 0; i < samples.length; i++) { const tv = execTargetAt(startSec + i); if (tv == null) { pen = false; continue; } const x = X(i + (WIN - samples.length)), y = Yp(tv); if (!pen) { ctx.moveTo(x, y); pen = true; } else ctx.lineTo(x, y); }
-    ctx.stroke(); ctx.setLineDash([]);
+  const ftp = getFtp();
+  const elapsed = exec.totalElapsed;
+  const woTotal = exec.steps.reduce((s, x) => s + x.sec, 0);
+  let t0, t1;
+  if (!exec.viewMin || !woTotal) { t0 = 0; t1 = Math.max(woTotal, elapsed, 60); }
+  else { const half = exec.viewMin * 60; t0 = Math.max(0, elapsed - half); t1 = t0 + half * 2; }
+  const X = t => (t - t0) / (t1 - t0) * w;
+  // スケール
+  const stepMax = st => st.from != null ? Math.max(st.from, st.to) : st.watts;
+  let maxW = Math.max(ftp * 1.3, woTotal ? Math.max.apply(null, exec.steps.map(stepMax)) * 1.05 : 0, 250);
+  for (let i = 0; i < exec.samples.length; i++) { const t = i + 0.5; if (t >= t0 && t <= t1 && exec.samples[i].power != null && exec.samples[i].power * 1.1 > maxW) maxW = exec.samples[i].power * 1.1; }
+  const Yp = v => h - 16 - v / maxW * (h - 30);
+  const Yh = v => h - 16 - v / 200 * (h - 30);
+  const colorFor = ratio => ratio < 0.75 ? "#9db98a" : ratio < 0.90 ? "#7ba05b" : ratio < 1.05 ? "#e0a800" : ratio < 1.20 ? "#d96c00" : "#c62828";
+  // プロファイル（背景バー）
+  let acc = 0;
+  for (const st of exec.steps) {
+    const sx0 = Math.max(0, X(acc)), sx1 = Math.min(w, X(acc + st.sec));
+    if (sx1 > sx0) {
+      if (st.from != null) {
+        ctx.fillStyle = colorFor((st.from + st.to) / 2 / ftp); ctx.globalAlpha = 0.55;
+        ctx.beginPath(); ctx.moveTo(sx0, h - 16); ctx.lineTo(sx0, Yp(st.from)); ctx.lineTo(sx1, Yp(st.to)); ctx.lineTo(sx1, h - 16); ctx.closePath(); ctx.fill(); ctx.globalAlpha = 1;
+      } else {
+        ctx.fillStyle = colorFor(st.watts / ftp); ctx.globalAlpha = 0.55;
+        ctx.fillRect(sx0, Yp(st.watts), Math.max(sx1 - sx0 - 0.5, 0.5), h - 16 - Yp(st.watts)); ctx.globalAlpha = 1;
+        if (st.mode === "slope") { ctx.strokeStyle = "rgba(255,255,255,0.6)"; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(sx0 + 1, h - 17); ctx.lineTo(sx1 - 1, Yp(st.watts) + 1); ctx.stroke(); ctx.lineWidth = 1; }
+      }
+    }
+    acc += st.sec;
   }
-  // パワー（緑）
+  // グリッド
+  ctx.strokeStyle = "rgba(255,255,255,0.07)";
+  for (let g = 100; g < maxW; g += 100) { ctx.beginPath(); ctx.moveTo(0, Yp(g)); ctx.lineTo(w, Yp(g)); ctx.stroke(); }
+  // パワー実績（緑）
   ctx.strokeStyle = "#69f0ae"; ctx.lineWidth = 2; ctx.beginPath();
   let pen = false;
-  for (let i = 0; i < samples.length; i++) { const v = samples[i].power; if (v == null) { pen = false; continue; } const x = X(i + (WIN - samples.length)), y = Yp(v); if (!pen) { ctx.moveTo(x, y); pen = true; } else ctx.lineTo(x, y); }
+  for (let i = 0; i < exec.samples.length; i++) {
+    const t = i + 0.5; if (t < t0 || t > t1) { pen = false; continue; }
+    const v = exec.samples[i].power; if (v == null) { pen = false; continue; }
+    if (!pen) { ctx.moveTo(X(t), Yp(v)); pen = true; } else ctx.lineTo(X(t), Yp(v));
+  }
   ctx.stroke(); ctx.lineWidth = 1;
-  // 心拍（赤）
+  // 心拍実績（赤）
   ctx.strokeStyle = "#ef5350"; ctx.lineWidth = 1.5; ctx.beginPath();
   pen = false;
-  for (let i = 0; i < samples.length; i++) { const v = samples[i].hr; if (v == null) { pen = false; continue; } const x = X(i + (WIN - samples.length)), y = Yh(v); if (!pen) { ctx.moveTo(x, y); pen = true; } else ctx.lineTo(x, y); }
+  for (let i = 0; i < exec.samples.length; i++) {
+    const t = i + 0.5; if (t < t0 || t > t1) { pen = false; continue; }
+    const v = exec.samples[i].hr; if (v == null) { pen = false; continue; }
+    if (!pen) { ctx.moveTo(X(t), Yh(v)); pen = true; } else ctx.lineTo(X(t), Yh(v));
+  }
   ctx.stroke(); ctx.lineWidth = 1;
+  // 現在位置（白線）
+  if (elapsed >= t0 && elapsed <= t1) { ctx.strokeStyle = "#fff"; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(X(elapsed), 0); ctx.lineTo(X(elapsed), h - 16); ctx.stroke(); ctx.lineWidth = 1; }
+  // ラベル
+  ctx.fillStyle = "#ccc"; ctx.font = "12px sans-serif";
+  const rangeTxt = !exec.viewMin || !woTotal ? "全体" : "前後" + exec.viewMin + "分";
+  ctx.fillText(rangeTxt + " ／ " + fmtDur(Math.floor(elapsed)) + (woTotal ? " / " + fmtDur(woTotal) : ""), 6, 14);
+  const lbl = $("exRangeLabel"); if (lbl) lbl.textContent = rangeTxt;
 }
 function execAdjust(dir) {
   const step = execCurStep(); if (!step) return;
@@ -2928,6 +2970,13 @@ function execAdjust(dir) {
   execApplyControl(true);
   execRender();
 }
+$("exCombo").onclick = () => {
+  const order = [2, 5, 10, 0];
+  const i = order.indexOf(exec.viewMin || 2);
+  exec.viewMin = order[(i + 1) % order.length];
+  exec.lastTrendSec = -1;
+  drawExecCombo();
+};
 $("exAdjUp").onclick = () => execAdjust(1);
 $("exAdjDown").onclick = () => execAdjust(-1);
 $("exPause").onclick = async () => {
@@ -2968,6 +3017,16 @@ $("execBack").onclick = () => {
 $("execDoneBack").onclick = () => { exec.open = false; showPage(exec.fromPage); };
 $("execViewDetail").onclick = () => { if (exec.savedId) { exec.open = false; showDetail(exec.savedId); } };
 $("exEnd").onclick = () => { if (confirm("終了して記録を保存しますか？")) execFinish(false); };
+async function execDiscard() {
+  if (!exec.running) return;
+  exec.running = false; clearInterval(exec.timer);
+  try { await bleSend([0x08, 0x01]); bleSend([0x01]); } catch (e) {}
+  if (exec.wakeLock) { try { exec.wakeLock.release(); } catch (e) {} exec.wakeLock = null; }
+  exec.open = false;
+  toast("記録を破棄しました");
+  showPage(exec.fromPage);
+}
+$("exDiscard").onclick = () => { if (confirm("記録を保存せずに破棄しますか？")) execDiscard(); };
 function bufToB64(buf) { const u8 = new Uint8Array(buf); let s = ""; for (let i = 0; i < u8.length; i += 8192) s += String.fromCharCode.apply(null, u8.subarray(i, i + 8192)); return btoa(s); }
 async function stravaUploadViaWindow(fitBuf, name, externalId) {
   const cfg = getSyncCfg(); if (!cfg) return { state: "unconfigured" };
@@ -5098,6 +5157,7 @@ function showPage(name, opts) {
   currentPage = name;
   try { sessionStorage.setItem("ridelog.restore", JSON.stringify({ page: name, id: name === "detail" ? currentId : null })); } catch (e) {}
   document.querySelectorAll(".page").forEach(s => s.classList.toggle("on", s.dataset.page === name));
+  document.body.classList.toggle("in-exec", name === "exec");
   document.querySelectorAll("#tabbar button").forEach(b => b.classList.toggle("on", b.dataset.nav === name));
   window.scrollTo(0, 0);
   if (name === "analysis" && window.renderAnalysis) window.renderAnalysis();
