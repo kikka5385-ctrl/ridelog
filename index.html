@@ -150,7 +150,7 @@
 </head>
 <body>
 <header>
-  <h1>🚴 RideLog</h1><span class="ver">v6.0（ワークアウト実施：ERG／slope実行・記録・intervals自動送信）</span>
+  <h1>🚴 RideLog</h1><span class="ver">v6.1（Strava窓口経由アップロード）</span>
 </header>
 <nav id="tabbar">
   <button data-nav="home" class="on">🏠 ホーム</button>
@@ -402,6 +402,7 @@
       <span>
         <button class="sub" id="backBtn">戻る</button>
         <button class="sub hidden" id="dResendIcu">intervals.icu へ再送</button>
+        <button class="sub hidden" id="dStravaBtn">Stravaへ送信</button>
         <button class="danger" id="delBtn">この記録を削除</button>
       </span>
     </div>
@@ -1484,6 +1485,7 @@ async function showDetail(id) {
   window._hrCum = null; window._hrCumFor = null; window._hrCumHi = null; window._hrCumHiFor = null;
   window._pcAll = all; window._pcHi = null; window._pcHiFor = null; window._pcComparePts = undefined;
   $("dResendIcu").classList.toggle("hidden", !a.icuPending);
+  $("dStravaBtn").classList.toggle("hidden", !(a.execSource && !a.stravaId));
   $("dTitle").textContent = a.date + " の記録";
   const inten = intensityOf(a);
   const stats = [
@@ -2874,6 +2876,28 @@ $("execBack").onclick = () => {
 $("execDoneBack").onclick = () => { exec.open = false; showPage(exec.fromPage); };
 $("execViewDetail").onclick = () => { if (exec.savedId) { exec.open = false; showDetail(exec.savedId); } };
 $("exEnd").onclick = () => { if (confirm("終了して記録を保存しますか？")) execFinish(false); };
+function bufToB64(buf) { const u8 = new Uint8Array(buf); let s = ""; for (let i = 0; i < u8.length; i += 8192) s += String.fromCharCode.apply(null, u8.subarray(i, i + 8192)); return btoa(s); }
+async function stravaUploadViaWindow(fitBuf, name, externalId) {
+  const cfg = getSyncCfg(); if (!cfg) return { state: "unconfigured" };
+  const res = await fetch(cfg.url + "?token=" + encodeURIComponent(cfg.token), { method: "POST", body: JSON.stringify({ app: "ridelog-strava-upload", fitB64: bufToB64(fitBuf), name: name || "RideLog", externalId: externalId || "" }) });
+  const j = await res.json();
+  if (j.error === "unauthorized") throw new Error("窓口の認証に失敗しました");
+  if (!j.ok) {
+    if (j.error === "not_configured" || j.error === "not_authorized") return { state: j.error };
+    throw new Error(j.error || "送信に失敗しました");
+  }
+  return { state: "ok", activityId: j.activityId || null, status: j.status || "" };
+}
+function samplesFromSeries(a) {
+  const s = a.series || { step: 1, power: [], hr: [], cadence: [], speed: [] };
+  const samples = []; let dist = 0;
+  for (let i = 0; i < s.power.length; i++) for (let k = 0; k < (s.step || 1); k++) {
+    const sp = s.speed[i];
+    if (sp != null) dist += sp;
+    samples.push({ power: s.power[i], hr: s.hr[i], cadence: s.cadence[i], speedMs: sp, distM: sp != null ? dist : null });
+  }
+  return samples;
+}
 async function execPostFit(fitBuf, name) {
   const fd = new FormData(); fd.append("file", new Blob([fitBuf], { type: "application/octet-stream" }), (name || "ridelog") + ".fit");
   const res = await fetch("https://intervals.icu/api/v1/athlete/0/activities", { method: "POST", headers: icuAuth(), body: fd });
@@ -2905,11 +2929,11 @@ async function execFinish(allDone) {
   rec.execSource = "ridelog";
   await dbPut(rec);
   exec.savedId = rec.id;
+  const fitBuf = buildFit(exec.samples, exec.startUnix, { elapsedSec: Math.round(exec.totalElapsed), distM: rec.distM, avgPower: rec.avgPower, maxPower: rec.maxPower, avgHr: rec.avgHr, maxHr: rec.maxHr, avgCad: rec.avgCad, np: rec.np, tss: rec.tss });
   let upMsg;
   if (getIntervalsKey()) {
     try {
-      const fit = buildFit(exec.samples, exec.startUnix, { elapsedSec: Math.round(exec.totalElapsed), distM: rec.distM, avgPower: rec.avgPower, maxPower: rec.maxPower, avgHr: rec.avgHr, maxHr: rec.maxHr, avgCad: rec.avgCad, np: rec.np, tss: rec.tss });
-      const icuId = await execPostFit(fit, rec.name);
+      const icuId = await execPostFit(fitBuf, rec.name);
       rec.icuId = icuId; rec.icuPending = false;
       const imported = icuImportedIds(); imported.add(icuId); localStorage.setItem("ridelog.icuImported", JSON.stringify([...imported]));
       await dbPut(rec);
@@ -2917,7 +2941,15 @@ async function execFinish(allDone) {
       upMsg = "intervals.icu へ送信しました（ID: " + icuId + "）";
     } catch (e) { rec.icuPending = true; await dbPut(rec); upMsg = "intervals.icu への送信に失敗しました（" + e.message + "）。記録の詳細画面から再送できます"; }
   } else { rec.icuPending = true; await dbPut(rec); upMsg = "APIキーが未設定のため、intervals.icu へは未送信です（詳細画面から再送できます）"; }
-  sumEl.innerHTML = "<b>" + escapeHtml(exec.title) + "</b> を保存しました<br>時間 " + fmtDur(rec.durSec) + " / NP " + (rec.np != null ? rec.np + "W" : "-") + " / TSS " + (rec.tss != null ? rec.tss : "-") + (allDone ? "（全ステップ完了）" : "（途中終了）") + "<br>" + upMsg;
+  let stMsg = "";
+  try {
+    const sr = await stravaUploadViaWindow(fitBuf, rec.name, rec.id);
+    if (sr.state === "ok") {
+      rec.stravaId = sr.activityId; rec.stravaPending = false; await dbPut(rec);
+      stMsg = sr.activityId ? "Strava へも送信しました" : "Strava へ送信しました（処理中）";
+    }
+  } catch (e) { rec.stravaPending = true; await dbPut(rec); stMsg = "Strava への送信に失敗しました（" + e.message + "）。記録の詳細画面から再送できます"; }
+  sumEl.innerHTML = "<b>" + escapeHtml(exec.title) + "</b> を保存しました<br>時間 " + fmtDur(rec.durSec) + " / NP " + (rec.np != null ? rec.np + "W" : "-") + " / TSS " + (rec.tss != null ? rec.tss : "-") + (allDone ? "（全ステップ完了）" : "（途中終了）") + "<br>" + upMsg + (stMsg ? "<br>" + stMsg : "");
   exec.done = true;
   if (window.renderDashboard) window.renderDashboard();
 }
@@ -2936,13 +2968,7 @@ $("ppExecBtn").onclick = () => {
 $("dResendIcu").onclick = async () => {
   const a = detailItem; if (!a || !a.icuPending) return;
   if (!getIntervalsKey()) { toast("先にAPIキーを保存してください"); return; }
-  const s = a.series || { step: 1, power: [], hr: [], cadence: [], speed: [] };
-  const samples = []; let dist = 0;
-  for (let i = 0; i < s.power.length; i++) for (let k = 0; k < (s.step || 1); k++) {
-    const sp = s.speed[i];
-    if (sp != null) dist += sp;
-    samples.push({ power: s.power[i], hr: s.hr[i], cadence: s.cadence[i], speedMs: sp, distM: sp != null ? dist : null });
-  }
+  const samples = samplesFromSeries(a);
   if (!samples.length) { toast("再送できるデータがありません"); return; }
   try {
     const fit = buildFit(samples, a.start, { elapsedSec: a.durSec, distM: a.distM, avgPower: a.avgPower, maxPower: a.maxPower, avgHr: a.avgHr, maxHr: a.maxHr, avgCad: a.avgCad, np: a.np, tss: a.tss });
@@ -2953,6 +2979,21 @@ $("dResendIcu").onclick = async () => {
     $("dResendIcu").classList.add("hidden");
     toast("intervals.icu へ送信しました（ID: " + icuId + "）");
   } catch (e) { toast("再送に失敗しました: " + e.message); }
+};
+$("dStravaBtn").onclick = async () => {
+  const a = detailItem; if (!a || !a.execSource || a.stravaId) return;
+  const samples = samplesFromSeries(a);
+  if (!samples.length) { toast("送信できるデータがありません"); return; }
+  try {
+    const fit = buildFit(samples, a.start, { elapsedSec: a.durSec, distM: a.distM, avgPower: a.avgPower, maxPower: a.maxPower, avgHr: a.avgHr, maxHr: a.maxHr, avgCad: a.avgCad, np: a.np, tss: a.tss });
+    const sr = await stravaUploadViaWindow(fit, a.name, a.id);
+    if (sr.state === "not_configured") { toast("Strava 連携が未設定です（窓口のスクリプトプロパティと認可が必要です）"); return; }
+    if (sr.state === "not_authorized") { toast("Strava の認可がまだ完了していません（窓口の strava-auth で認可してください）"); return; }
+    if (sr.state === "unconfigured") { toast("同期設定（窓口URLと合言葉）が未設定です"); return; }
+    a.stravaId = sr.activityId; a.stravaPending = false; await dbPut(a);
+    $("dStravaBtn").classList.add("hidden");
+    toast(sr.activityId ? "Strava へ送信しました" : "Strava へ送信しました（処理中）");
+  } catch (e) { a.stravaPending = true; await dbPut(a); toast("Strava への送信に失敗しました: " + e.message); }
 };
 if (getIntervalsKey() && localStorage.getItem("ridelog.icuAutoImport") !== "0") {
   const lastRun = localStorage.getItem("ridelog.icuImportLastRun");
