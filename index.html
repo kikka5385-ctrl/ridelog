@@ -167,7 +167,7 @@
 </head>
 <body>
 <header>
-  <h1>🚴 RideLog</h1><span class="ver">v7.2.3（接続失敗の切り分け強化）</span>
+  <h1>🚴 RideLog</h1><span class="ver">v7.2.4（Bluetooth利用可否の事前表示）</span>
 </header>
 <nav id="tabbar">
   <button data-nav="home" class="on">🏠 ホーム</button>
@@ -2671,9 +2671,21 @@ function onHrData(ev) {
   bleState.hrVal = (flags & 0x01) ? v.getUint16(1, true) : v.getUint8(1);
   bleShow();
 }
+async function bleAvailabilityNote() {
+  // Bluetooth が使える状態かどうかを先に確認し、使えない場合は理由の当たりをログに残す
+  try {
+    if (navigator.bluetooth && navigator.bluetooth.getAvailability) {
+      const ok = await navigator.bluetooth.getAvailability();
+      bleLog("Bluetooth利用可否: " + (ok ? "利用可" : "利用不可（本体のBluetoothがOFFか、このアプリへのBluetooth許可がありません）"));
+      return ok;
+    }
+  } catch (e) {}
+  return null;
+}
 function bleErr(e) {
   // Bluefy等では Error でない値（message を持たないオブジェクト等）で失敗が返ることがあるため、中身を全部出す
   if (e == null) return "（エラー値なし）";
+  if (typeof e === "number") return "コード " + e + "（ブラウザ内部のエラーコード）";
   if (typeof e === "string") return e;
   const parts = [];
   if (e.name) parts.push(e.name);
@@ -2749,6 +2761,7 @@ async function bleAttachTrainer(dev) {
 }
 async function bleConnectTrainer() {
   if (!navigator.bluetooth) { bleLog("このブラウザは Web Bluetooth に対応していません（Android／PCの Chrome、iPad／iPhoneでは Bluefy ブラウザで開いてください）"); toast("このブラウザでは Bluetooth が使えません"); return; }
+  await bleAvailabilityNote();
   let dev = null;
   try {
     dev = await navigator.bluetooth.requestDevice({ filters: [{ services: [0x1826] }, { services: [0x1818] }], optionalServices: [0x1826, 0x1818, 0x180d, 0x180a] });
@@ -2778,6 +2791,7 @@ async function bleAttachHr(dev) {
 }
 async function bleConnectHr() {
   if (!navigator.bluetooth) { bleLog("このブラウザは Web Bluetooth に対応していません（iPad／iPhoneでは Bluefy ブラウザで開いてください）"); toast("このブラウザでは Bluetooth が使えません"); return; }
+  await bleAvailabilityNote();
   let dev = null;
   try {
     dev = await navigator.bluetooth.requestDevice({ filters: [{ services: [0x180d] }], optionalServices: [0x180d] });
@@ -2854,7 +2868,7 @@ $("bleCopyBtn").onclick = async () => {
   catch (e) { toast("コピーできませんでした。ログのスクリーンショットでも構いません"); }
 };
 if (!navigator.bluetooth) bleLog("注意：このブラウザでは Bluetooth が使えません（Android／PCの Chrome、iPad／iPhoneでは Bluefy ブラウザで開いてください）");
-else bleLog("検証の準備ができています。トレーナーの電源を入れて「トレーナーに接続」を押してください");
+else { bleLog("検証の準備ができています。トレーナーの電源を入れて「トレーナーに接続」を押してください"); bleAvailabilityNote(); }
 
 $("icuPostBtn").onclick = async () => {
   const key = getIntervalsKey();
