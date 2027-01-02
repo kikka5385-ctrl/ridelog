@@ -167,7 +167,7 @@
 </head>
 <body>
 <header>
-  <h1>🚴 RideLog</h1><span class="ver">v6.9.5（1分平均は最大値を表示）</span>
+  <h1>🚴 RideLog</h1><span class="ver">v7.0（ワークアウト作成でFTP／MAP基準の切替）</span>
 </header>
 <nav id="tabbar">
   <button data-nav="home" class="on">🏠 ホーム</button>
@@ -276,6 +276,10 @@
       <label>タグ <input type="text" id="woTags" placeholder="カンマ区切り（例：SST, 室内）" style="width:260px"></label>
     </div>
     <div class="row" id="woListsPick" style="margin-top:6px"></div>
+    <div class="row" style="margin-top:8px">
+      <button class="sub" id="woBasisBtn">基準：FTP（タップで切替）</button>
+      <span class="meta">％の基準を FTP／MAP で切り替えます。切り替え時、既存ブロックのワット数が変わらないよう％を自動補正します（W指定はそのまま）。</span>
+    </div>
     <textarea id="woText" rows="9" style="width:100%; margin-top:8px; padding:9px; border:1px solid var(--line); border-radius:6px; font-family:ui-monospace, monospace; font-size:14px"></textarea>
     <div class="meta">書き方：1行に1ステップ「時間 パワー」。時間は 10m / 10min / 30s / 30sec / 1h30m、パワーは 65%（FTP比）/ 200W / Z2。
 繰り返しは「4x 3m 110% / 3m 55%」（110% 3分＋55% 3分を4回）。だんだん上げ下げする場合は「10m 50-70%」のように範囲で書けます（W指定・Z1-Z2も可）。# で始まる行はメモです。
@@ -541,6 +545,7 @@ Wで指定したステップは絶対値として保存され、FTPを変更し�
       <label>最大心拍（bpm） <input type="number" id="maxHr" min="100" max="230" step="1" style="width:80px"></label>
       <label>閾値心拍（bpm） <input type="number" id="lthr" min="80" max="230" step="1" style="width:80px"></label>
       <label>W'（kJ） <input type="number" id="wprime" min="5" max="40" step="0.5" style="width:80px"></label>
+      <label>MAP（W） <input type="number" id="mapW" min="50" max="800" step="1" style="width:80px"></label>
       <span class="meta">最大心拍は心拍の％表示に、閾値心拍は心拍ゾーン（Z1〜Z7）の計算に、W'は詳細画面のW'bal（CP＝その記録のFTP、初期値20kJ）に使います。「保存」でFTPと一緒に保存されます。閾値心拍を変えると、心拍ゾーンの集計は表示し直したときに新しい値で計算されます。</span>
     </div>
     <div class="row" style="margin-top:8px">
@@ -675,11 +680,13 @@ function fmtDur(s) { if (s == null) return "-"; s = Math.round(s); const h = Mat
 function fmtDate(ts) { const d = new Date(ts * 1000); return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); }
 function fmtDateTime(ts) { const d = new Date(ts * 1000); return fmtDate(ts) + " " + String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0"); }
 function getFtp() { return Number(localStorage.getItem("ridelog.ftp")) || 243; }
+function getMap() { return Number(localStorage.getItem("ridelog.map")) || Math.round(getFtp() / 0.75); }
 $("ftp").value = getFtp();
 if ($("maxHr")) $("maxHr").value = Number(localStorage.getItem("ridelog.maxHr")) || 192;
 if ($("lthr")) $("lthr").value = Number(localStorage.getItem("ridelog.lthr")) || Math.round((Number(localStorage.getItem("ridelog.maxHr")) || 192) * 0.9);
 if ($("wprime")) $("wprime").value = (Number(localStorage.getItem("ridelog.wprime")) || 20000) / 1000;
-$("saveFtp").onclick = () => { const v = Number($("ftp").value); if (v >= 50 && v <= 600) { localStorage.setItem("ridelog.ftp", v); const mh = Number($("maxHr") && $("maxHr").value); if (mh >= 100 && mh <= 230) localStorage.setItem("ridelog.maxHr", mh); const lt = Number($("lthr") && $("lthr").value); if (lt >= 80 && lt <= 230) localStorage.setItem("ridelog.lthr", lt); const wp = Number($("wprime") && $("wprime").value); if (wp >= 5 && wp <= 40) localStorage.setItem("ridelog.wprime", Math.round(wp * 1000)); window._hrzCache = {}; markSyncDirty(); toast("FTPを " + v + "W に設定しました"); } };
+if ($("mapW")) $("mapW").value = getMap();
+$("saveFtp").onclick = () => { const v = Number($("ftp").value); if (v >= 50 && v <= 600) { localStorage.setItem("ridelog.ftp", v); const mh = Number($("maxHr") && $("maxHr").value); if (mh >= 100 && mh <= 230) localStorage.setItem("ridelog.maxHr", mh); const lt = Number($("lthr") && $("lthr").value); if (lt >= 80 && lt <= 230) localStorage.setItem("ridelog.lthr", lt); const wp = Number($("wprime") && $("wprime").value); if (wp >= 5 && wp <= 40) localStorage.setItem("ridelog.wprime", Math.round(wp * 1000)); const mp = Number($("mapW") && $("mapW").value); if (mp >= 50 && mp <= 800) localStorage.setItem("ridelog.map", mp); window._hrzCache = {}; markSyncDirty(); toast("FTPを " + v + "W に設定しました"); } };
 
 /* ================= FITパーサー（検証済み：ベースタイプは下位5ビットで読む） ================= */
 const BASE_SIZE = { 0:1, 1:1, 2:1, 3:2, 4:2, 5:4, 6:4, 7:1, 8:4, 9:8, 10:1, 11:2, 12:4, 13:1, 14:8, 15:8, 16:8 };
@@ -981,6 +988,7 @@ function renderTestCard(a) {
     html += "<div class='row'><span>MAP（60秒ベスト）</span><b>" + Math.round(b60) + " W</b></div>";
     html += "<div class='row'><span>MAPからのFTP目安（×0.75）</span><b>" + ftpFromMap + " W</b></div>";
     html += "<button class='btn' id='dTestSetMap'>FTPを " + ftpFromMap + "W に設定する</button>";
+    html += "<button class='btn' id='dTestSetMapVal' style='margin-left:6px'>MAPを " + Math.round(b60) + "W に設定する</button>";
   }
   if (b1200) {
     const ftp20 = Math.round(b1200 * 0.95);
@@ -1002,6 +1010,7 @@ function renderTestCard(a) {
     renderTestCard(a);
   };
   const b1 = $("dTestSetMap"); if (b1 && b60) b1.onclick = () => setFtp(Math.round(b60 * 0.75));
+  const b3 = $("dTestSetMapVal"); if (b3 && b60) b3.onclick = () => { const v = Math.round(b60); if (!confirm("MAPを " + v + "W に設定しますか？")) return; localStorage.setItem("ridelog.map", v); if ($("mapW")) $("mapW").value = v; markSyncDirty(); toast("MAPを " + v + "W に設定しました"); };
   const b2 = $("dTestSet20"); if (b2 && b1200) b2.onclick = () => setFtp(Math.round(b1200 * 0.95));
 }
 /* ================= レビュー（スペース「トレーニングレビュー」の共有） ================= */
@@ -3323,7 +3332,7 @@ async function buildPayload() {
     workouts: (await dbWorkoutsAll()).filter(w => !(tomb.workouts && tomb.workouts[w.id])),
     tombstones: tomb,
     reviews: await dbReviewsAll(), strengthChecks: strengthLocal(), woLists: getWoLists(),
-    ftp: localStorage.getItem("ridelog.ftp"),
+    ftp: localStorage.getItem("ridelog.ftp"), map: localStorage.getItem("ridelog.map"),
     ftpHistory: getHist("ridelog.ftpHistory"), weightHistory: getHist("ridelog.weightHistory")
   };
 }
@@ -3387,6 +3396,7 @@ async function applyPayload(data) {
       localStorage.setItem("ridelog.strengthChecks", JSON.stringify(local));
     }
     if (data.ftp) { localStorage.setItem("ridelog.ftp", data.ftp); $("ftp").value = data.ftp; }
+    if (data.map) { localStorage.setItem("ridelog.map", data.map); if ($("mapW")) $("mapW").value = data.map; }
     if (Array.isArray(data.ftpHistory)) setHist("ridelog.ftpHistory", data.ftpHistory);
     if (Array.isArray(data.weightHistory)) setHist("ridelog.weightHistory", data.weightHistory);
     return { added: added, extra: extra };
@@ -4902,6 +4912,32 @@ function parseZwo(xmlText, ftp) {
   return { name: nameEl ? nameEl.textContent.trim() : "", steps: steps, ignored: ignored };
 }
 let editWorkoutId = null;
+let woBasis = "ftp";
+function woBasisWatts() { return woBasis === "map" ? getMap() : getFtp(); }
+function syncWoBasisBtn() { const b = $("woBasisBtn"); if (b) b.textContent = "基準：" + (woBasis === "map" ? "MAP " + getMap() + "W" : "FTP " + getFtp() + "W") + "（タップで切替）"; }
+function convertPrescriptionBasis(text, fromW, toW) {
+  // 行構造（繰り返し・コメント・slope・W指定）を保ったまま、％だけを別基準へ換算する。読めない行があれば null
+  const out = [];
+  for (const raw of String(text || "").split(/\r?\n/)) {
+    const line = raw.trim();
+    if (!line || line.startsWith("#")) { out.push(raw); continue; }
+    let body = line, prefix = "";
+    const rm = line.match(/^(\d+)\s*x\s+(.+)$/i);
+    if (rm) { body = rm[2]; prefix = rm[1] + "x "; }
+    const parts = [];
+    for (const seg of body.split("/").map(s => s.trim()).filter(Boolean)) {
+      const p = parseSegment(seg, fromW);
+      if (p == null) return null;
+      let s = fmtDurText(p.sec) + " ";
+      if (p.from != null) s += p.abs ? Math.round(p.from) + "-" + Math.round(p.to) + "W" : pctText(p.from, toW).replace("%", "") + "-" + pctText(p.to, toW);
+      else s += p.abs ? Math.round(p.watts) + "W" : pctText(p.watts, toW);
+      if (p.mode === "slope") s += " slope" + (p.gradient != null ? " " + p.gradient + "%" : "");
+      parts.push(s);
+    }
+    out.push(prefix + parts.join(" / "));
+  }
+  return out.join("\n");
+}
 /* --- ワークアウトのリスト／タグ／お気に入り（v4.0） --- */
 function getWoLists() { try { return JSON.parse(localStorage.getItem("ridelog.woLists") || "[]"); } catch (e) { return []; } }
 function setWoLists(v) { localStorage.setItem("ridelog.woLists", JSON.stringify(v)); }
@@ -5008,6 +5044,8 @@ async function openWorkoutEditor(id) {
   $("woFav").checked = w ? !!w.fav : false;
   $("woTags").value = w ? (w.tags || []).join(", ") : "";
   $("woText").value = w ? (w.text || "") : "";
+  woBasis = w && w.basis === "map" ? "map" : "ftp";
+  syncWoBasisBtn();
   renderWoListsPick(w ? (w.lists || []) : []);
   $("woDelete").style.display = w ? "" : "none";
   $("workoutEditor").classList.remove("hidden");
@@ -5016,15 +5054,25 @@ async function openWorkoutEditor(id) {
 }
 function updateWoPreview() {
   const ftp = getFtp();
-  const { steps, errors } = parsePrescription($("woText").value, ftp);
+  const bw = woBasisWatts();
+  const { steps, errors } = parsePrescription($("woText").value, bw);
   const tot = planTotals(steps, ftp);
   drawProfile(steps, ftp, $("woChart"));
-  $("woTotals").textContent = "合計時間 " + fmtDur(tot.dur) + " / 推定NP " + (tot.np != null ? tot.np + "W" : "-") + " / 推定TSS " + (tot.tss != null ? tot.tss : "-") + "（FTP " + ftp + "W）" + (errors.length ? " / 読めない行: " + errors.join(", ") + "行目" : "");
+  $("woTotals").textContent = "合計時間 " + fmtDur(tot.dur) + " / 推定NP " + (tot.np != null ? tot.np + "W" : "-") + " / 推定TSS " + (tot.tss != null ? tot.tss : "-") + "（％基準：" + (woBasis === "map" ? "MAP " + bw : "FTP " + bw) + "W）" + (errors.length ? " / 読めない行: " + errors.join(", ") + "行目" : "");
   const zs = zoneSecsOf(steps, ftp);
   const totSec = zs.reduce((sm, v) => sm + v, 0);
   $("woZones").innerHTML = totSec ? "<div class='meta'>ゾーン別時間</div>" + zs.map((sec, i) => sec ? "<div class='row' style='gap:6px; margin-top:2px'><span style='width:86px' class='meta'>Z" + (i + 1) + " " + ZONE_CAT[i][0] + "</span><span style='display:inline-block; height:9px; background:" + FEED_ZONE_COLORS[i] + "; width:" + Math.max(2, Math.round(sec / totSec * 180)) + "px'></span><span class='meta'>" + fmtDur(sec) + "（" + Math.round(sec / totSec * 100) + "%）</span></div>" : "").join("") : "";
   return { steps: steps, errors: errors };
 }
+$("woBasisBtn").onclick = () => {
+  const target = woBasis === "map" ? "ftp" : "map";
+  const conv = convertPrescriptionBasis($("woText").value, woBasisWatts(), target === "map" ? getMap() : getFtp());
+  if (conv == null) { toast("読めない行があるため、基準を切り替えできません"); return; }
+  woBasis = target;
+  $("woText").value = conv;
+  syncWoBasisBtn(); updateWoPreview();
+  toast("基準を " + (woBasis === "map" ? "MAP " + getMap() + "W" : "FTP " + getFtp() + "W") + " に切り替えました（ワット数は維持）");
+};
 $("woText").oninput = updateWoPreview;
 $("woName").oninput = updateWoPreview;
 $("woNew").onclick = () => openWorkoutEditor(null);
@@ -5037,7 +5085,7 @@ $("woSave").onclick = async () => {
   const id = editWorkoutId || ("w" + Date.now().toString(36) + Math.floor(Math.random() * 1e4).toString(36));
   const woTagsArr = $("woTags").value.split(/[,、]/).map(v => v.trim()).filter(Boolean);
   const woListsArr = Array.from($("woListsPick").querySelectorAll("[data-wopick]:checked")).map(c => c.dataset.wopick);
-  await dbWorkoutPut({ id: id, name: name, text: $("woText").value, steps: steps, memo: $("woMemo").value.trim(), tags: woTagsArr, lists: woListsArr, fav: $("woFav").checked });
+  await dbWorkoutPut({ id: id, name: name, text: $("woText").value, steps: steps, basis: woBasis, memo: $("woMemo").value.trim(), tags: woTagsArr, lists: woListsArr, fav: $("woFav").checked });
   editWorkoutId = id;
   try {
     const placedDates = (await dbPlansAll()).filter(p => p.workoutId === id);
