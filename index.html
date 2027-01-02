@@ -167,7 +167,7 @@
 </head>
 <body>
 <header>
-  <h1>🚴 RideLog</h1><span class="ver">v7.0.1（テスト結果カードを設定先で出し分け）</span>
+  <h1>🚴 RideLog</h1><span class="ver">v7.2.2（iPad向け案内：Bluefyブラウザ）</span>
 </header>
 <nav id="tabbar">
   <button data-nav="home" class="on">🏠 ホーム</button>
@@ -284,7 +284,8 @@
     <div class="meta">書き方：1行に1ステップ「時間 パワー」。時間は 10m / 10min / 30s / 30sec / 1h30m、パワーは 65%（FTP比）/ 200W / Z2。
 繰り返しは「4x 3m 110% / 3m 55%」（110% 3分＋55% 3分を4回）。だんだん上げ下げする場合は「10m 50-70%」のように範囲で書けます（W指定・Z1-Z2も可）。# で始まる行はメモです。
 末尾に「slope」を付けると、そのステップは実施時に slope（勾配）モードになります（例：「20m slope」「20m 100% slope 3%」。パワー値は参考目標、勾配は開始値。ランプには付けられません）。
-Wで指定したステップは絶対値として保存され、FTPを変更しても追随しません。ランプテストは例えば「1m 100W」「1m 120W」のように1分ごとに20Wずつ上げる形や、「25m 100-500W」の範囲指定（連続ランプ）で書けます。</div>
+Wで指定したステップは絶対値として保存され、FTPを変更しても追随しません。ランプテストは例えば「1m 100W」「1m 120W」のように1分ごとに20Wずつ上げる形や、「25m 100-500W」の範囲指定（連続ランプ）で書けます。
+ケイデンスは「90rpm」のように書きます（例：「10m 70% 90rpm」）。実施時は目標ケイデンスが画面に表示され、±6rpm以上外れると警告が出ます。</div>
     <canvas id="woChart" height="110" style="margin-top:8px"></canvas>
     <div class="meta" id="woTotals"></div>
     <div id="woZones" style="margin-top:6px"></div>
@@ -416,6 +417,13 @@ Wで指定したステップは絶対値として保存され、FTPを変更し�
     <canvas id="fChWkg" height="110" style="width:100%"></canvas>
   </div>
 
+  <div class="card" id="secAero" style="margin-top:12px">
+    <div id="aeroHead"></div>
+    <canvas id="aeroCh" height="170" style="margin-top:8px; width:100%"></canvas>
+    <div class="meta" id="aeroReadout">グラフの点をタップすると、そのライドの値を読み取れます。</div>
+    <div class="meta" style="margin-top:4px">各ライドの平均パワーと平均心拍から「その出力なら普段はこの心拍」という関係（期間内の全ライドの回帰）を求め、実際の心拍がそれより何bpm低かったかをプロットしています。傾向線は外れ値（±15bpm超）を除いて引いています。●＝屋内（標高変化のない記録）／○＝屋外。対象は20分以上でパワーと心拍のあるライドで、期間は上の共通セレクタに従います。</div>
+  </div>
+
 </section>
 <section class="page" data-page="detail">
   <div class="card" id="detailCard">
@@ -479,10 +487,11 @@ Wで指定したステップは絶対値として保存され、FTPを変更し�
         <span id="execBanner" style="color:#ff8a80; font-weight:bold"></span>
         <button class="sub hidden" id="exReconnect">トレーナーに再接続</button>
       </div>
+      <div id="exWarn" style="color:#ff5252; font-weight:bold; font-size:16px; margin-top:2px"></div>
       <div class="exec-cards">
         <div class="exec-card"><div class="k">パワー</div><div class="v"><span id="exPower">--</span><span class="u">W</span></div></div>
         <div class="exec-card"><div class="k">目標</div><div class="v"><span id="exTarget">--</span><span class="u" id="exTargetUnit">W</span></div></div>
-        <div class="exec-card"><div class="k">ケイデンス</div><div class="v"><span id="exCad">--</span><span class="u">rpm</span></div></div>
+        <div class="exec-card"><div class="k" id="exCadLabel">ケイデンス</div><div class="v"><span id="exCad">--</span><span class="u">rpm</span></div></div>
         <div class="exec-card"><div class="k">心拍</div><div class="v"><span id="exHr">--</span><span class="u">bpm</span></div></div>
         <div class="exec-card"><div class="k">ステップ残り</div><div class="v" id="exStepRemain" style="font-size:28px">--:--</div></div>
         <div class="exec-card"><div class="k">経過時間</div><div class="v" id="exElapsed" style="font-size:28px">0:00</div></div>
@@ -2727,7 +2736,7 @@ async function bleAttachTrainer(dev) {
   } catch (e) { bleLog("接続に失敗しました: " + e.message); }
 }
 async function bleConnectTrainer() {
-  if (!navigator.bluetooth) { bleLog("このブラウザは Web Bluetooth に対応していません（Android／PCの Chrome で開いてください）"); toast("このブラウザでは Bluetooth が使えません"); return; }
+  if (!navigator.bluetooth) { bleLog("このブラウザは Web Bluetooth に対応していません（Android／PCの Chrome、iPad／iPhoneでは Bluefy ブラウザで開いてください）"); toast("このブラウザでは Bluetooth が使えません"); return; }
   try {
     const dev = await navigator.bluetooth.requestDevice({ filters: [{ services: [0x1826] }, { services: [0x1818] }], optionalServices: [0x1826, 0x1818, 0x180d, 0x180a] });
     await bleAttachTrainer(dev);
@@ -2749,7 +2758,7 @@ async function bleAttachHr(dev) {
   } catch (e) { bleLog("心拍計の接続に失敗しました: " + e.message); }
 }
 async function bleConnectHr() {
-  if (!navigator.bluetooth) { bleLog("このブラウザは Web Bluetooth に対応していません"); toast("このブラウザでは Bluetooth が使えません"); return; }
+  if (!navigator.bluetooth) { bleLog("このブラウザは Web Bluetooth に対応していません（iPad／iPhoneでは Bluefy ブラウザで開いてください）"); toast("このブラウザでは Bluetooth が使えません"); return; }
   try {
     const dev = await navigator.bluetooth.requestDevice({ filters: [{ services: [0x180d] }], optionalServices: [0x180d] });
     await bleAttachHr(dev);
@@ -2759,7 +2768,7 @@ function bleWithTimeout(p, ms) {
   return Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error("タイムアウト")), ms))]);
 }
 async function bleAutoPair() {
-  if (!navigator.bluetooth) { bleState.pairNote = "Bluetooth未対応のブラウザです"; return; }
+  if (!navigator.bluetooth) { bleState.pairNote = "Bluetooth未対応のブラウザです（iPad／iPhoneでは Bluefy ブラウザで開いてください）"; return; }
   const notes = [];
   const note = () => { bleState.pairNote = notes.join(" ／ "); };
   // 以前に許可したデバイスがあれば、選択ダイアログなしで再接続を試みる（トレーナー・心拍計とも）。
@@ -2820,7 +2829,7 @@ $("bleCopyBtn").onclick = async () => {
   try { await navigator.clipboard.writeText(text); toast("結果をコピーしました"); }
   catch (e) { toast("コピーできませんでした。ログのスクリーンショットでも構いません"); }
 };
-if (!navigator.bluetooth) bleLog("注意：このブラウザでは Bluetooth が使えません（Android／PCの Chrome で開いてください）");
+if (!navigator.bluetooth) bleLog("注意：このブラウザでは Bluetooth が使えません（Android／PCの Chrome、iPad／iPhoneでは Bluefy ブラウザで開いてください）");
 else bleLog("検証の準備ができています。トレーナーの電源を入れて「トレーナーに接続」を押してください");
 
 $("icuPostBtn").onclick = async () => {
@@ -2999,7 +3008,35 @@ function execRender() {
   if (t && t.kind === "erg") { $("exTarget").textContent = Math.round(t.watts * (exec.free ? 1 : exec.intensity)); $("exTargetUnit").textContent = "W"; }
   else if (t) { $("exTarget").textContent = exec.gradient.toFixed(1); $("exTargetUnit").textContent = "%（勾配）"; }
   $("exHr").textContent = bleState.hrVal == null ? "--" : bleState.hrVal;
-  $("exCad").textContent = bleState.cad == null ? "--" : bleState.cad;
+  const cadStep = exec.open && !exec.done ? execCurStep() : null;
+  $("exCad").textContent = (bleState.cad == null ? "--" : bleState.cad) + (cadStep && cadStep.cadence ? " / " + cadStep.cadence : "");
+  if ($("exCadLabel")) $("exCadLabel").textContent = cadStep && cadStep.cadence ? "ケイデンス（目標 " + cadStep.cadence + "）" : "ケイデンス";
+  // 目標からの逸脱警告：パワーは±10%以上、ケイデンスは±6rpm以上（直近3秒平均、ステップ開始5秒後から判定）
+  {
+    const warns = [];
+    let pwOut = false, cadOut = false;
+    if (!exec.free && cadStep && exec.stepElapsed >= 5 && exec.samples.length) {
+      let ps = 0, pn = 0, cs = 0, cn = 0;
+      for (let i = Math.max(0, exec.samples.length - 3); i < exec.samples.length; i++) {
+        const sm = exec.samples[i];
+        if (sm.power != null) { ps += sm.power; pn++; }
+        if (sm.cadence != null && sm.cadence > 0) { cs += sm.cadence; cn++; }
+      }
+      const tt = execStepTarget(cadStep, exec.stepElapsed);
+      const tgtW = tt ? (tt.kind === "erg" ? tt.watts * exec.intensity : tt.watts) : null;
+      if (pn && tgtW != null && tgtW > 0) {
+        const avgP = ps / pn;
+        if (Math.abs(avgP - tgtW) / tgtW >= 0.10) { pwOut = true; warns.push("パワーが目標 " + Math.round(tgtW) + "W から外れています（現在 約" + Math.round(avgP) + "W）"); }
+      }
+      if (cn && cadStep.cadence) {
+        const avgC = cs / cn;
+        if (Math.abs(avgC - cadStep.cadence) >= 6) { cadOut = true; warns.push("ケイデンスが目標 " + cadStep.cadence + "rpm から外れています（現在 約" + Math.round(avgC) + "rpm）"); }
+      }
+    }
+    $("exPower").style.color = pwOut ? "#ff5252" : "";
+    $("exCad").style.color = cadOut ? "#ff5252" : "";
+    $("exWarn").textContent = warns.length ? "⚠ " + warns.join("／") : "";
+  }
   $("exElapsed").textContent = fmtDur(Math.floor(exec.totalElapsed));
   // テスト用の平均パワーカード：一度表示されたらワークアウト終了まで出し続ける。
   // 直近1分平均はその後も更新し続け、区間平均は区間を終えた時点で最終値を凍結して残す
@@ -3044,10 +3081,10 @@ function execRender() {
     $("exAdjVal").textContent = exec.freeMode === "slope" ? exec.gradient.toFixed(1) + "%" : Math.round(150 * exec.intensity) + "W";
   } else if (step) {
     const tgtTxt = step.mode === "slope" ? "slope" + (step.gradient != null ? " " + step.gradient + "%" : "") : (step.from != null ? Math.round(step.from) + "→" + Math.round(step.to) + "W" : Math.round(step.watts) + "W");
-    $("exStepName").textContent = (exec.idx + 1) + "/" + exec.steps.length + "：" + tgtTxt;
+    $("exStepName").textContent = (exec.idx + 1) + "/" + exec.steps.length + "：" + tgtTxt + (step.cadence ? "・目標 " + step.cadence + "rpm" : "");
     $("exStepRemain").textContent = fmtDur(Math.max(0, Math.ceil(step.sec - exec.stepElapsed)));
     const nx = exec.steps[exec.idx + 1];
-    $("exNextBig").textContent = nx ? "次: " + (nx.mode === "slope" ? "slope" + (nx.gradient != null ? " " + nx.gradient + "%" : "") : (nx.from != null ? Math.round(nx.from) + "→" + Math.round(nx.to) + "W" : Math.round(nx.watts) + "W")) + " × " + fmtDur(nx.sec) : "次: slopeフリーライドへ移行";
+    $("exNextBig").textContent = nx ? "次: " + (nx.mode === "slope" ? "slope" + (nx.gradient != null ? " " + nx.gradient + "%" : "") : (nx.from != null ? Math.round(nx.from) + "→" + Math.round(nx.to) + "W" : Math.round(nx.watts) + "W")) + " × " + fmtDur(nx.sec) + (nx.cadence ? "・" + nx.cadence + "rpm" : "") : "次: slopeフリーライドへ移行";
     const isSlope = step.mode === "slope";
     $("exAdjLabel").textContent = isSlope ? "勾配" : "強度";
     $("exAdjVal").textContent = isSlope ? exec.gradient.toFixed(1) + "%" : Math.round(exec.intensity * 100) + "%";
@@ -3647,7 +3684,121 @@ window.renderAnalysis = async function () {
   renderPowerSec(all, today);
   renderTotalsSec(all, range, fit, plans);
   renderFitnessSec(fit, range, today);
+  renderAerobicSec(all, range);
 };
+/* ---------- 有酸素能力（Pw:Hr） ---------- */
+function isIndoorRide(a) {
+  if (a.execSource) return true;
+  const alt = a.series && a.series.altitude ? a.series.altitude.filter(v => v != null) : [];
+  if (alt.length >= 2 && Math.max.apply(null, alt) - Math.min.apply(null, alt) > 15) return false;
+  return true;
+}
+function linFit(pts) {
+  const n = pts.length; if (!n) return null;
+  const mx = pts.reduce((s, p) => s + p.x, 0) / n, my = pts.reduce((s, p) => s + p.y, 0) / n;
+  let num = 0, den = 0;
+  for (const p of pts) { num += (p.x - mx) * (p.y - my); den += (p.x - mx) * (p.x - mx); }
+  const b = den > 0 ? num / den : 0;
+  return { a: my - b * mx, b: b };
+}
+function dateToDays(ds) { return Math.round(Date.parse(ds + "T00:00:00") / 86400000); }
+function renderAerobicSec(all, range) {
+  const head = $("aeroHead"), cv = $("aeroCh"), ro = $("aeroReadout");
+  if (!head || !cv) return;
+  const rides = all.filter(a => a.date >= range.from && a.date <= range.to && a.avgPower != null && a.avgHr && a.avgHr >= 60 && (a.durSec || 0) >= 1200)
+    .slice().sort((x, y) => x.date < y.date ? -1 : 1);
+  if (rides.length < 4) {
+    head.innerHTML = "<h2>有酸素能力の進捗</h2><span class='meta'>対象期間にパワーと心拍のある20分以上のライドが " + rides.length + " 件あります（4件以上で表示します）。</span>";
+    cv.style.display = "none"; ro.textContent = ""; window._aero = null; return;
+  }
+  cv.style.display = "";
+  const base = linFit(rides.map(a => ({ x: a.avgPower, y: a.avgHr })));
+  const pts = rides.map(a => {
+    const r = Math.round((base.a + base.b * a.avgPower) - a.avgHr);
+    return { date: a.date, name: a.name || "", r: r, avgPower: a.avgPower, avgHr: a.avgHr, indoor: isIndoorRide(a), out: Math.abs(r) > 15 };
+  });
+  const t0 = dateToDays(pts[0].date);
+  const trend = linFit(pts.filter(p => !p.out).map(p => ({ x: dateToDays(p.date) - t0, y: p.r })));
+  const spanDays = Math.max(1, dateToDays(pts[pts.length - 1].date) - t0);
+  const change = trend ? trend.b * spanDays : 0;
+  const weeks = Math.max(1, Math.round(spanDays / 7));
+  const conf = pts.length >= 12 ? "高い" : pts.length >= 7 ? "中くらい" : "低い";
+  let verdict, vColor, sentence;
+  if (change >= 3) { verdict = "向上中"; vColor = "#43a047"; sentence = "この約" + weeks + "週間で、同じ出力での心拍が約" + Math.round(change) + "bpm下がりました。負荷を増やしながら下がっているので、有酸素能力が伸びていると考えられます。"; }
+  else if (change <= -3) { verdict = "低下中"; vColor = "#e53935"; sentence = "この約" + weeks + "週間で、同じ出力での心拍が約" + Math.round(-change) + "bpm上がりました。疲労や体調の影響も考えられます。"; }
+  else { verdict = "横ばい"; vColor = "#757575"; sentence = "この約" + weeks + "週間で、同じ出力での心拍に大きな変化はありません（傾向の変化は " + (change >= 0 ? "+" : "") + Math.round(change) + "bpm）。"; }
+  const outN = pts.filter(p => p.out).length;
+  head.innerHTML = "<div class='row' style='justify-content:space-between'><h2 style='margin:0'>有酸素能力の進捗</h2><span class='meta'>確かさ " + conf + "（対象 " + pts.length + " 件" + (outN ? "／外れ値 " + outN + " 件を傾向から除外" : "") + "）</span></div>"
+    + "<div style='font-size:26px; font-weight:700; color:" + vColor + "; margin-top:6px'>" + verdict + "</div>"
+    + "<div style='margin-top:4px'>" + sentence + "</div>"
+    + "<div class='meta' style='margin-top:6px'>同じ出力での心拍が、ふだんより何bpm低いか（上ほど良い）</div>";
+  window._aero = { pts: pts, trend: trend, t0: t0, spanDays: spanDays, sel: -1 };
+  ro.textContent = "グラフの点をタップすると、そのライドの値を読み取れます。";
+  drawAerobic();
+  cv.onpointerdown = ev => {
+    const A = window._aero; if (!A) return;
+    const rect = cv.getBoundingClientRect();
+    const x = ev.clientX - rect.left;
+    let best = -1, bd = 1e9;
+    A.pts.forEach((p, i) => { const px = aeroX(A, p.date); const d = Math.abs(px - x); if (d < bd) { bd = d; best = i; } });
+    if (best >= 0 && bd <= 30) {
+      A.sel = best;
+      const p = A.pts[best];
+      ro.textContent = p.date.slice(5).replace("-", "/") + " " + (p.indoor ? "屋内" : "屋外") + "「" + (p.name || "ライド") + "」： " + (p.r >= 0 ? "+" : "") + p.r + " bpm（平均 " + p.avgPower + "W／心拍 " + p.avgHr + "bpm）" + (p.out ? "（外れ値として傾向線から除外）" : "");
+      drawAerobic();
+    }
+  };
+}
+function aeroX(A, date) {
+  const cv = $("aeroCh"); const w = cv.clientWidth || 600;
+  const LP = 34, RP = 8;
+  const span = Math.max(1, A.spanDays);
+  return LP + (dateToDays(date) - A.t0) / span * (w - LP - RP);
+}
+function drawAerobic() {
+  const A = window._aero; const cv = $("aeroCh"); if (!A || !cv) return;
+  const dpr = window.devicePixelRatio || 1;
+  const w = cv.clientWidth || 600, H = 170;
+  cv.width = w * dpr; cv.height = H * dpr;
+  const ctx = cv.getContext("2d"); ctx.scale(dpr, dpr);
+  ctx.clearRect(0, 0, w, H);
+  const LP = 34, RP = 8, TP = 8, BP = 18;
+  let yMax = 20;
+  for (const p of A.pts) yMax = Math.max(yMax, Math.abs(p.r) + 4);
+  if (A.trend) { yMax = Math.max(yMax, Math.abs(A.trend.a) + 4, Math.abs(A.trend.a + A.trend.b * A.spanDays) + 4); }
+  yMax = Math.ceil(yMax / 10) * 10;
+  const Y = v => TP + (yMax - v) / (2 * yMax) * (H - TP - BP);
+  ctx.font = "10px sans-serif";
+  const step = yMax > 40 ? 20 : 10;
+  for (let v = -yMax; v <= yMax; v += step) {
+    ctx.strokeStyle = v === 0 ? "#9e9e9e" : "#e0e0e0"; ctx.beginPath(); ctx.moveTo(LP, Y(v)); ctx.lineTo(w - RP, Y(v)); ctx.stroke();
+    ctx.fillStyle = "#757575"; ctx.textAlign = "right";
+    ctx.fillText((v > 0 ? "+" : "") + v, LP - 4, Y(v) + 3);
+  }
+  ctx.textAlign = "center"; ctx.fillStyle = "#757575";
+  const idxs = [0, Math.floor((A.pts.length - 1) / 2), A.pts.length - 1];
+  for (const i of idxs) ctx.fillText(A.pts[i].date.slice(5).replace("-", "/"), aeroX(A, A.pts[i].date), H - 4);
+  if (A.trend) {
+    ctx.strokeStyle = "#43a047"; ctx.lineWidth = 2; ctx.beginPath();
+    ctx.moveTo(aeroX(A, A.pts[0].date), Y(A.trend.a));
+    ctx.lineTo(aeroX(A, A.pts[A.pts.length - 1].date), Y(A.trend.a + A.trend.b * A.spanDays));
+    ctx.stroke(); ctx.lineWidth = 1;
+  }
+  A.pts.forEach((p, i) => {
+    const x = aeroX(A, p.date), y = Y(p.r);
+    if (p.out) {
+      ctx.strokeStyle = "#fb8c00"; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.moveTo(x - 4, y - 4); ctx.lineTo(x + 4, y + 4); ctx.moveTo(x + 4, y - 4); ctx.lineTo(x - 4, y + 4); ctx.stroke(); ctx.lineWidth = 1;
+    } else if (p.indoor) {
+      ctx.fillStyle = "#37474f"; ctx.beginPath(); ctx.arc(x, y, 4.5, 0, Math.PI * 2); ctx.fill();
+    } else {
+      ctx.fillStyle = "#ffffff"; ctx.strokeStyle = "#37474f"; ctx.lineWidth = 1.5;
+      ctx.beginPath(); ctx.arc(x, y, 4.5, 0, Math.PI * 2); ctx.fill(); ctx.stroke(); ctx.lineWidth = 1;
+    }
+    if (i === A.sel) { ctx.strokeStyle = "#1e88e5"; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(x, y, 8, 0, Math.PI * 2); ctx.stroke(); ctx.lineWidth = 1; }
+  });
+}
+
 /* ---------- Power ---------- */
 function pwBestInRange(all, from, to) {
   const best = {};
@@ -4493,7 +4644,9 @@ function parseSegment(seg, ftp) {
   if (!m) return null;
   const sec = parseDur(m[1]);
   if (sec == null) return null;
-  let rest = m[2], mode = null, gradient = null;
+  let rest = m[2], mode = null, gradient = null, cadence = null;
+  const cm = rest.match(/(\d{2,3})\s*rpm/i);
+  if (cm) { cadence = parseInt(cm[1], 10); if (cadence < 30 || cadence > 200) return null; rest = rest.slice(0, cm.index) + rest.slice(cm.index + cm[0].length); }
   const sm = rest.match(/slope(?:\s+(-?\d+(?:\.\d+)?)\s*%)?\s*$/i);
   if (sm) { mode = "slope"; gradient = sm[1] != null ? parseFloat(sm[1]) : null; rest = rest.slice(0, sm.index); }
   rest = rest.replace(/\s+/g, "");
@@ -4501,7 +4654,7 @@ function parseSegment(seg, ftp) {
   if (!rest) { if (mode !== "slope") return null; pw = { watts: Math.round(ftp) }; }
   else { pw = parsePowerRange(rest, ftp); if (pw == null) return null; }
   if (mode === "slope" && pw.from != null) return null; // ランプ×slopeは不可（ランプはERG専用）
-  return Object.assign({ sec: sec }, pw, mode ? { mode: mode, gradient: gradient } : {});
+  return Object.assign({ sec: sec }, pw, mode ? { mode: mode, gradient: gradient } : {}, cadence != null ? { cadence: cadence } : {});
 }
 function parsePower(tok, ftp) {
   tok = tok.trim().toUpperCase();
@@ -4581,9 +4734,9 @@ function buildZwo(title, steps, ftp) {
   const parts = [];
   for (const st of steps) {
     if (st.from != null) {
-      parts.push('    <Ramp Duration="' + st.sec + '" PowerLow="' + (st.from / ftp).toFixed(3) + '" PowerHigh="' + (st.to / ftp).toFixed(3) + '"/>');
+      parts.push('    <Ramp Duration="' + st.sec + '" PowerLow="' + (st.from / ftp).toFixed(3) + '" PowerHigh="' + (st.to / ftp).toFixed(3) + '"' + (st.cadence ? ' Cadence="' + st.cadence + '"' : "") + '/>');
     } else {
-      parts.push('    <SteadyState Duration="' + st.sec + '" Power="' + (st.watts / ftp).toFixed(3) + '"/>');
+      parts.push('    <SteadyState Duration="' + st.sec + '" Power="' + (st.watts / ftp).toFixed(3) + '"' + (st.cadence ? ' Cadence="' + st.cadence + '"' : "") + '/>');
     }
   }
   return '<?xml version="1.0" encoding="UTF-8"?>\n<workout_file>\n  <author>RideLog</author>\n  <name>' + xmlEsc(title || "RideLog Workout") + '</name>\n  <description>Created by RideLog</description>\n  <sportType>bike</sportType>\n  <workout>\n' + parts.join("\n") + '\n  </workout>\n</workout_file>\n';
@@ -4880,11 +5033,12 @@ function pctText(watts, ftp) {
 }
 function stepsToText(steps, ftp) {
   return steps.map(st => {
-    const base = st.from != null
+    let base = st.from != null
       ? (st.abs ? fmtDurText(st.sec) + " " + Math.round(st.from) + "-" + Math.round(st.to) + "W"
         : fmtDurText(st.sec) + " " + pctText(st.from, ftp).replace("%", "") + "-" + pctText(st.to, ftp))
       : (st.abs ? fmtDurText(st.sec) + " " + Math.round(st.watts) + "W"
         : fmtDurText(st.sec) + " " + pctText(st.watts, ftp));
+    if (st.cadence) base += " " + st.cadence + "rpm";
     return st.mode === "slope" ? base + " slope" + (st.gradient != null ? " " + st.gradient + "%" : "") : base;
   }).join("\n");
 }
@@ -4938,6 +5092,7 @@ function convertPrescriptionBasis(text, fromW, toW) {
       let s = fmtDurText(p.sec) + " ";
       if (p.from != null) s += p.abs ? Math.round(p.from) + "-" + Math.round(p.to) + "W" : pctText(p.from, toW).replace("%", "") + "-" + pctText(p.to, toW);
       else s += p.abs ? Math.round(p.watts) + "W" : pctText(p.watts, toW);
+      if (p.cadence) s += " " + p.cadence + "rpm";
       if (p.mode === "slope") s += " slope" + (p.gradient != null ? " " + p.gradient + "%" : "");
       parts.push(s);
     }
